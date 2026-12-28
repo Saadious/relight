@@ -1,0 +1,122 @@
+# Relights a character photo from its depth map
+# Distances are written for an image whose short side is 1125 px, then multiplied by e, so the preview matches the full size.
+import cv2, numpy as np
+blur = lambda q, k: cv2.GaussianBlur(q, (0, 0), max(k, .15))
+st = lambda v, lo, hi: (lambda q: q*q*(3-2*q))(np.clip((v-lo)/(hi-lo), 0, 1))
+bvr = lambda *k: np.array(k[::-1], np.float32)
+unit = lambda *v: np.array(v, np.float32)/np.linalg.norm(v)
+screen = lambda r, q: 1-(1-r)*(1-q)
+# key / sky: (direction, color, strength); reach and soft: shadow length and blur; background: (far from the light, near it); center of the glow; face_light: light on the face
+M = {
+ 'dawn':        dict(key=((-.80, -.34, .50), (1.24, .86, .76), .88), sky=((.55, -.60, .58), (.84, .90, 1.04), .40), amb=(.60, .58, .64), reach=280, soft=18, opacity=.62,
+                     background=((.80, .80, .90), (1.08, .88, .80)), center=(-.05, .22), face_light=(1.12, 1.04, 1.07), face_keep=.52, haze=(.26, (1.0, .87, .82)), contrast=.12, vignette=.16),
+ 'midday':        dict(key=((.22, -.80, .56), (1.22, 1.13, .96), 1.05), sky=((-.45, -.40, .80), (.80, .92, 1.08), .34), amb=(.56, .60, .66), reach=110, soft=7, opacity=.80,
+                     background=((1.12, 1.13, 1.12), (1.24, 1.20, 1.10)), center=(.60, .0), face_light=(1.32, 1.26, 1.17), face_keep=.50, haze=(.0, (1, 1, 1)), contrast=.14, vignette=.10),
+ 'golden_hour': dict(key=((.74, -.36, .66), (1.42, .92, .50), 1.15), sky=((-.60, -.55, .58), (.62, .68, .92), .34), amb=(.50, .44, .46), reach=340, soft=30, opacity=.42,
+                     background=((.74, .62, .62), (1.38, .98, .58)), center=(1.05, .28), face_light=(1.22, 1.04, .90), face_keep=.46, haze=(.13, (1.0, .74, .44)), contrast=.26, vignette=.20),
+ 'sunset':     dict(key=((.74, -.36, .66), (1.45, .60, .34), 1.15), sky=((-.60, -.55, .58), (.56, .48, .92), .40), amb=(.50, .44, .46), reach=340, soft=30, opacity=.42,
+                     background=((.36, .32, .56), (1.12, .56, .46)), center=(1.05, .28), face_light=(1.22, 1.04, .90), face_keep=.46, haze=(.12, (.95, .46, .42)), contrast=.26, vignette=.20),
+ 'blue_hour': dict(key=((-.50, -.66, .56), (.52, .74, 1.20), .62), sky=((.80, -.25, .50), (.80, .62, .92), .30), amb=(.30, .39, .60), reach=150, soft=26, opacity=.50,
+                     background=((.27, .40, .66), (.58, .54, .78)), center=(1.05, .12), face_light=(.86, .87, 1.02), face_keep=.48, haze=(.10, (.38, .48, .74)), contrast=.20, vignette=.32),
+ 'night':        dict(key=((.74, -.32, .62), (1.40, .80, .38), .86), sky=((-.66, -.56, .50), (.36, .56, 1.0), .50), amb=(.13, .17, .29), reach=300, soft=30, opacity=.50,
+                     background=((.09, .13, .25), (.70, .42, .24)), center=(1.10, .34), face_light=(.92, .74, .64), face_keep=.42, haze=(.05, (.60, .40, .26)), contrast=.30, vignette=.44)}
+
+def shrink(im, depth, side=375):
+    """Small copy for the preview."""
+    q = min(1, side/min(depth.shape)); return [cv2.resize(v, None, fx=q, fy=q, interpolation=cv2.INTER_AREA) for v in (im, depth)]
+
+def erase(im, mask):
+    """Eraser: replace the white area of the mask with its surroundings."""
+    return cv2.inpaint(im, mask, 5*min(im.shape[:2])/1125, cv2.INPAINT_TELEA)
+
+def guess_threshold(depth):
+    """Depth (0-1) that best separates near from far."""
+    return cv2.threshold((depth >> 8).astype(np.uint8), 0, 255, cv2.THRESH_OTSU)[0]/255
+
+def guess_face(depth, threshold):
+    """Ellipse (cx, cy, rx, ry) as fractions of width and height, from the top of the largest silhouette."""
+    H, W = depth.shape; nb, lab, stats, _ = cv2.connectedComponentsWithStats((depth > threshold*65535).astype(np.uint8))
+    if nb < 2: return .5, .35, .18, .12
+    s = lab == 1+np.argmax(stats[1:, 4]); widths = s.sum(1); top = int(np.argmax(widths > .05*W))
+    # shortcut: assumes an upright head at the top of the silhouette, replace with a face detector if manual fixes become frequent
+    head = slice(top, top+max(1, int(.10*H))); l = float(np.percentile(widths[head], 90))
+    cx = float(np.nonzero(s[head])[1].mean())
+    return cx/W, min(.95, (top+.90*l)/H), .38*l/W, .43*l/H
+
+def move_light(p, x, y):
+    """Moment whose light is placed at (x, y), as fractions of the image."""
+    (_, c, f) = p['key']; return {**p, 'key': ((2*x-1, 2*y-1, .62), c, f), 'center': (x, y)}
+
+def tint(p, key=None, sky=None):
+    """Moment whose light (key) or fill (sky) takes another RGB color; only the hue counts, the background and the face follow."""
+    p = dict(p)
+    for n, c in (('key', key), ('sky', sky)):
+        if c is None: continue
+        d, old, f = p[n]; c = np.array(c, float); new = c/c.max()*max(old) if c.max() > 0 else np.full(3, max(old)); q = np.minimum(new/old, 3); x = lambda v, k=1: tuple(np.multiply(v, q**k)); p[n] = (d, tuple(new), f)
+        if n == 'key': p.update(background=(p['background'][0], x(p['background'][1])), face_light=x(p['face_light'], .5), haze=(p['haze'][0], x(p['haze'][1])))
+        else: p.update(background=(x(p['background'][0]), p['background'][1]), amb=x(p['amb']))
+    return p
+
+class Scene:
+    def __init__(self, im, depth, threshold=None, face=None, eyes=None):
+        """im: BGR uint8; depth: uint16 of the same size; face: ellipse; eyes: two (x, y) points; positions are fractions of the image."""
+        assert im.shape[:2] == depth.shape, 'photo and depth sizes differ'
+        H, W = depth.shape; self.e = e = min(H, W)/1125; self.f = f = im.astype(np.float32)/255; pr = depth.astype(np.float32)/65535
+        self.threshold = threshold = guess_threshold(depth) if threshold is None else threshold
+        self.face = cx, cy, rx, ry = guess_face(depth, threshold) if face is None else face
+        self.eyes = eyes = [(cx+i*.5*rx, cy-.47*ry) for i in (-1, 1)] if eyes is None else eyes
+        Y, X = np.mgrid[0:H, 0:W].astype(np.float32); self.X, self.Y = X/W, Y/H; L = f.mean(2)
+        gau = lambda x, y, a, b, p: np.exp(-(((self.X-x)/a)**2+((self.Y-y)/b)**2)**p)
+        self.a = a = blur(st(pr, threshold-.05, threshold+.05), .8*e); self.far = st(threshold-pr, 0, .15)
+        inside = gau(cx, cy, rx, ry, 1) > .5; pv = float(np.median(pr[inside])) if inside.any() else .6
+        self.v = v = gau(cx, cy, rx, ry, 3)*st(pr, pv-.17, pv-.10)
+        k = 1500*e; self.h = h = blur(cv2.bilateralFilter(pr*k, 0, .02*k, 4*e), 2.2*e)
+        subject = pr[a > .5]; self.ceiling = (float(np.median(subject)) if subject.size else 1)*k+.15*k      # an arm reaching to the camera must not block all the light
+        gx, gy = (cv2.Sobel(h, cv2.CV_32F, *o, scale=1/8) for o in ((1, 0), (0, 1)))
+        m = np.sqrt(gx*gx+gy*gy)+1e-6; q = np.minimum(m, 2.2)/m      # limits the jumps at silhouettes
+        d = (blur(L, .9*e)-blur(L, 5*e))*e; w = 1.5*(1-.85*v)*a       # knit, hair strands, folds
+        n = np.dstack([-gx*q-cv2.Sobel(d, cv2.CV_32F, 1, 0)*w, -gy*q-cv2.Sobel(d, cv2.CV_32F, 0, 1)*w, np.ones_like(h)])
+        self.n = n/np.linalg.norm(n, axis=2, keepdims=True); r = 26*e
+        self.ao = a*np.clip(sum(np.clip(blur(h, k*r)-h, 0, 1.2*k*r)/(1.2*k*r) for k in (.4, 1, 2.2))/3, 0, 1)
+        self.eye_mask = sum(gau(x, y, .205*rx, .098*ry, 2) for x, y in eyes)*st(L, .16, .34)
+        self.shine = .10+.35*st(L, .72, .88)*a+.22*gau(cx, cy+.5*ry, .38*rx, .18*ry, 3)
+        g = blur(np.random.default_rng(17).normal(0, 1, (H, W)).astype(np.float32), .7*e); self.grain = g/g.std()
+
+    def shadow(self, l, reach, soft, steps=36):
+        """Share of light blocked: step towards the light and check whether the relief rises above the ray."""
+        H, W = self.h.shape; q = .5; g = cv2.resize(self.h, (round(W*q), round(H*q)), interpolation=cv2.INTER_AREA); reach, soft = reach*self.e, soft*self.e
+        top = np.minimum(g, self.ceiling); lxy = max(float(np.hypot(l[0], l[1])), 1e-3); ux, uy, mz = l[0]/lxy, l[1]/lxy, l[2]/lxy; o = np.zeros_like(g)
+        for t in np.linspace(.02, 1, steps)**1.4*reach:
+            v = cv2.warpAffine(top, np.float32([[1, 0, -ux*t*q], [0, 1, -uy*t*q]]), (g.shape[1], g.shape[0]), borderMode=cv2.BORDER_REPLICATE)
+            o = np.maximum(o, np.clip((v-g-t*mz-soft*.15)/(soft*(.4+t/reach)), 0, 1)*(1-.55*t/reach))
+        return cv2.resize(blur(o, 2.2*self.e), (W, H), interpolation=cv2.INTER_LINEAR)
+
+    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=1):
+        """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
+        front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none."""
+        e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; fk = fk*strength; fs = fs*fill_light; k, s = unit(dk[0], dk[1], dk[2]*front), unit(*ds); f = self.f
+        if blur_amount:
+            w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
+            q = (w*self.far)[..., None]; f = f*(1-q)+g*q
+        vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1-.45*self.shadow(s, 170, 14)
+        nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
+        lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
+        g = p['face_keep']*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*g
+        cx, cy = p['center']; glow = np.exp(-((self.X-cx)/.62)**2-((self.Y-cy)/.50)**2)
+        background = bvr(*p['background'][0])*(1-glow[..., None])+bvr(*p['background'][1])*glow[..., None]; background = background*backdrop
+        r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
+        r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
+        for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
+            hv = np.clip(n@unit(*(d+np.array([0, 0, 1]))), 0, 1)
+            r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
+        rim = np.clip(a-blur(a, 9*e), 0, 1)*a*nk*vk*(1-.5*v)
+        r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
+        qb, cb = p['haze']; b = qb*(.35+.65*glow)*(1-.72*a)+.6*haze*self.far*(1-a)
+        r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))
+        r = screen(r, .30*blur(np.clip(r-.66, 0, 1), 16*e))
+        c = p['contrast']*contrast; r = r*(1-c)+r*r*(3-2*r)*c; r = bvr(.024, .027, .042)+r*.96
+        r *= (1-p['vignette']*st(np.hypot((self.X-.50)/.78, (self.Y-.42)/.80), .45, 1.15))[..., None]
+        r = np.clip(r, 0, 1); r = 1-(1-r)**(2**exposure) if exposure > 0 else r*2**exposure
+        r = r*bvr(1+.2*warmth, 1, 1-.2*warmth); q = r@bvr(.299, .587, .114); r = q[..., None]*(1-saturation)+r*saturation
+        q = r.mean(2); r += (self.grain*.011*(.45+1.8*q*(1-q)))[..., None]
+        return (np.clip(r, 0, 1)*255+.5).astype(np.uint8)

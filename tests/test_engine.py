@@ -1,0 +1,19 @@
+# Edge cases of the engine: it must neither crash nor return an empty image: python tests/test_engine.py
+import os, sys, cv2, numpy as np
+HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', 'app'))
+import engine as m
+g = np.random.default_rng(1); im = g.integers(40, 200, (300, 533, 3), np.uint8)
+Y, X = np.mgrid[0:300, 0:533]; ball = (((X-260)**2+(Y-170)**2 < 110**2)*40000+5000).astype(np.uint16)
+for name, depth in dict(landscape=ball, flat=np.zeros_like(ball), full=np.full_like(ball, 65535)).items():
+    s = m.Scene(im, depth)
+    for x, y in ((.5, .5), (0, 0), (1, 1)):
+        r = s.render(m.move_light(m.M['night'], x, y), strength=2, softness=.3, blur_amount=1, haze=1)
+        assert r.shape == im.shape and r.dtype == np.uint8 and np.isfinite(s.n).all() and r.std() > 1, name
+s = m.Scene(im, ball)
+for v in (0, 1):      # every setting at its minimum, then maximum, with pure colors and black
+    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3))}
+    for p in m.M.values():
+        for c in ((0, 0, 255), (0, 0, 0)):
+            t = m.tint(p, c, c); assert np.isfinite(np.concatenate([t['key'][1], t['amb'], t['face_light'], *t['background']])).all()
+            with np.errstate(all='raise', under='ignore'): s.render(t, **o)
+print('edge cases ok')

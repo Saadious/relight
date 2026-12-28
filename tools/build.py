@@ -1,0 +1,24 @@
+# Builds the version to share, nothing to install for others: python tools/build.py  ->  dist/Relight.exe
+import hashlib, os, shutil, subprocess, sys
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); PY = sys.base_prefix; SITE = os.path.join(sys.prefix, 'Lib', 'site-packages'); WIN = os.environ['SystemRoot']; SYS = os.path.join(WIN, 'System32')
+assert sys.version_info[:2] == (3, 10) and sys.prefix != PY, 'run this with the Python 3.10 of the virtual environment'
+TMP = os.path.join(ROOT, 'dist', 'build'); D = os.path.join(TMP, 'Relight'); P = os.path.join(D, 'python'); without = lambda *n: shutil.ignore_patterns('__pycache__', *n)
+if os.path.exists(TMP): shutil.rmtree(TMP)
+os.makedirs(P)
+for f in ('python.exe', 'pythonw.exe', 'python3.dll', 'python310.dll', 'LICENSE.txt'): shutil.copy(os.path.join(PY, f), P)
+for f in ('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'): shutil.copy(os.path.join(SYS, f), P)      # missing on a fresh Windows
+shutil.copytree(os.path.join(PY, 'DLLs'), os.path.join(P, 'DLLs'), ignore=without('_test*', '*.pdb')); shutil.copytree(os.path.join(PY, 'tcl'), os.path.join(P, 'tcl'), ignore=without('demos', '*.lib'))
+shutil.copytree(os.path.join(PY, 'Lib'), os.path.join(P, 'Lib'), ignore=without('site-packages', 'test', 'tests', 'idlelib', 'ensurepip', 'lib2to3', 'turtledemo'))
+for n in sorted(os.listdir(SITE)):
+    if os.path.isdir(os.path.join(SITE, n)) and n.split('-')[0] in ('numpy', 'numpy.libs', 'PIL', 'pillow', 'pillow.libs', 'cv2', 'opencv_python_headless', 'onnxruntime', 'onnxruntime_directml'):
+        shutil.copytree(os.path.join(SITE, n), os.path.join(P, 'Lib', 'site-packages', n), ignore=without('tests', '*.lib', '*.pyi', 'opencv_videoio_ffmpeg*', 'direct_url.json', *(('transformers', 'quantization', 'tools', 'datasets', 'backend') if n == 'onnxruntime' else ())))
+with open(os.path.join(P, 'python310._pth'), 'w') as f: f.write('Lib\nDLLs\nLib\\site-packages\n..\\app\n')      # ignore any other Python on the PC
+A = os.path.join(D, 'app'); os.makedirs(os.path.join(A, 'model'))
+for f in ('window.py', 'widgets.py', 'engine.py', 'depth.py', 'relight.ico', 'model/model.onnx'): shutil.copy(os.path.join(ROOT, 'app', f), os.path.join(A, f))
+apache = [os.path.join(r, f) for r, _, l in os.walk(SITE) for f in l if f.upper() == 'LICENSE.APACHE']; shutil.copy(apache[0], os.path.join(A, 'model', 'LICENSE.txt'))      # license of the depth model
+z = shutil.make_archive(D, 'zip', TMP, 'Relight'); S = os.path.join(TMP, 'launcher.cs'); exe = os.path.join(ROOT, 'dist', 'Relight.exe')
+with open(z, 'rb') as f: version = hashlib.sha256(f.read()).hexdigest()[:12]
+with open(os.path.join(ROOT, 'tools', 'launcher.cs'), encoding='utf8') as f, open(S, 'w', encoding='utf-8-sig') as g: g.write(f.read().replace('@VERSION@', version))
+CSC = os.path.join(WIN, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')      # compiler shipped with Windows
+subprocess.run([CSC, '/nologo', '/target:winexe', '/platform:x64', '/optimize', '/win32icon:'+os.path.join(ROOT, 'app', 'relight.ico'), '/resource:'+z+',relight.zip', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll', '/out:'+exe, S], check=True)
+shutil.rmtree(TMP); print(exe, version, os.path.getsize(exe)//10**6, 'MB')
