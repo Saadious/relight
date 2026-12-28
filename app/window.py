@@ -13,6 +13,7 @@ SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / front', 'front'
             'Background': (('Brightness', 'backdrop', 0, 2, 1), ('Blur', 'blur_amount', 0, 1, 0), ('Haze', 'haze', 0, 1, 0)),
             'Image': (('Exposure', 'exposure', -1, 1, 0), ('Cool / warm', 'warmth', -1, 1, 0), ('Saturation', 'saturation', 0, 2, 1)),
             'Effects': (('Contrast', 'contrast', 0, 3, 0), ('Grain', 'grain', 0, 3, 0), ('Vignette', 'vignette', 0, 2, 0), ('Glow', 'glow', 0, 3, 0), ('Faded blacks', 'fade', 0, 3, 0)),
+            'Lens': (('Lens flare', 'flare', 0, 2, 0), ('Light streak', 'streak', 0, 2, 0), ('Light rays', 'rays', 0, 2, 0), ('Dust', 'dust', 0, 2, 0), ('Edge light', 'edge', 0, 2, 0)),
             'Separation': (('Character / background', 'threshold', .05, .95, .35),)}      # label, setting, minimum, maximum, start value
 
 def read_image(path_in):

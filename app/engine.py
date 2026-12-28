@@ -125,10 +125,42 @@ class Scene:
             o = np.maximum(o, np.clip((v-g-t*mz-soft*.15)/(soft*(.4+t/reach)), 0, 1)*(1-.55*t/reach))
         return cv2.resize(blur(o, 2.2*self.e), (W, H), interpolation=cv2.INTER_LINEAR)
 
-    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0):
+    def lens(self, r, p, edge, rays, dust, streak, flare):
+        """What the light does in the air and in the lens. It starts from the light, takes its color, and the character can hide it."""
+        H, W = self.h.shape; R = min(H, W); x, y = (min(1, max(0, v)) for v in p['center']); c = np.array(p['key'][1]); c = c/max(c.max(), 1e-3); C = bvr(*c); a, v = self.a, self.v
+        X, Y = (self.X-x)*W, (self.Y-y)*H; d = cv2.magnitude(X, Y)/R; angle = cv2.phase(X, Y); add = lambda r, o, top=.95: screen(r, np.clip(o, 0, top))
+        q = max(2, int(.02*R)); i, j = int(y*(H-1)), int(x*(W-1)); see = 1-float(a[max(0, i-q):i+q+1, max(0, j-q):j+q+1].mean())      # share of the light that is not behind the character
+        if edge:      # bright line on the side of the light, at every jump in depth: also between two people
+            t = p['key'][0]; w = st(self.h-blur(self.h, 5*self.e*max(self.scale, .6)), 12*self.e, 90*self.e)*a
+            r = add(r, (w*np.clip(.35+1.04*(self.n[..., 0]*t[0]+self.n[..., 1]*t[1])/(np.hypot(t[0], t[1])+1e-3), 0, 1)*edge*.8)[..., None]*C)
+        if rays:      # shafts in the air, cut by the character: the lit air is smeared away from the light
+            h, w = H//2, W//2; small = lambda q: cv2.resize(q, (w, h), interpolation=cv2.INTER_AREA); n = blur(np.tile(np.random.default_rng(4).random(180).astype(np.float32), (1, 3)), 3.2)[0, 180:361]
+            o = small((1-a)*(.4+.6*self.far)*np.exp(-d/.6)*(.7+.4*self.f.mean(2)))*(.6+.55*st(np.interp(cv2.resize(angle, (w, h), interpolation=cv2.INTER_NEAREST)*180/(2*np.pi), np.arange(181), n).astype(np.float32), .40, .62))
+            for k in range(6): z = 1-.30/2**k; o = (o+cv2.warpAffine(o, np.float32([[1/z, 0, x*w*(1-1/z)], [0, 1/z, y*h*(1-1/z)]]), (w, h)))/2
+            r = add(r, (cv2.resize(o, (W, H))*(1-.55*v)*(1-.35*a)*rays*.95)[..., None]*C, .9)
+        if dust:      # specks, sharp or out of focus; most of them float behind the character
+            g = np.random.default_rng(9); front, back = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32)
+            for _ in range(260):
+                px, py, size, b, near = g.random(5); px, py, z = px*W, py*H, R*(.0016+.019*size**6); b = (.25+.75*b)*(.45+np.exp(-np.hypot(px-x*W, py-y*H)/(.75*R)))*(.4 if size > .8 else 1.25); k = int(2*z+2); i, j = int(py), int(px)
+                s = slice(max(0, i-k), i+k+1), slice(max(0, j-k), j+k+1); (front if near < .4 else back)[s] += b*(1-st(np.hypot(self.X[s]*W-px, self.Y[s]*H-py)/z, .6, 1.25))
+            r = add(r, ((front+back*(1-a))*dust)[..., None]*(.35+.65*C))
+        if streak: r = add(r, ((np.exp(-np.abs(X)/(.42*W))*(.95*np.exp(-(Y/(.0045*R))**2)+.38*np.exp(-np.abs(Y)/(.016*R))))*streak*(.3+.7*see))[..., None]*bvr(.45*c[0]+.2, .45*c[1]+.35, .45*c[2]+.6))
+        if flare:
+            star = sum(np.abs(np.cos(angle*n+f))**s*k for n, f, s, k in ((3, .35, 260, .9), (4, 1.1, 420, .5), (5, .2, 700, .35)))*np.exp(-d/.16); calm = 1-.7*v      # softer over a face
+            o = (((1.3*np.exp(-(d/.022)**2))[..., None]*(.5+.5*C)+(.55*np.exp(-d/.075)+.7*star)[..., None]*C)*see+(.13*np.exp(-d/.32))[..., None]*C)
+            for t, z, k, q in ((.45, .030, .30, (1, .75, .5)), (.72, .016, .42, (.6, .9, 1)), (1.12, .055, .19, (.7, 1, .75)), (1.38, .024, .38, (1, .6, .8)), (1.65, .090, .14, (.65, .75, 1)), (2., .038, .27, (1, .85, .6)), (2.25, .13, .10, (.8, .65, 1))):      # reflections, through the center of the picture
+                px, py, z = (x+(.5-x)*t)*W, (y+(.5-y)*t)*H, z*R; s = tuple(slice(max(0, int(m-1.1*z)), max(0, int(m+1.1*z)+1)) for m in (py, px)); g = np.hypot(self.X[s]*W-px, self.Y[s]*H-py)/z
+                o[s] += ((1-st(g, .92, 1.04))*(.55+.45*np.clip(g, 0, 1)**3)*k*calm[s])[..., None]*bvr(*q)*(.4+.6*C)
+            side = st(np.cos(angle-np.arctan2((.5-y)*H, (.5-x)*W)), -.2, 1)*calm*.08
+            for k, m in enumerate((.63, .615, .60)): o[..., k] += np.exp(-((d-m)/.018)**2)*side      # faint rainbow
+            r = add(r, o*flare*(.35+.65*see), .98)
+        return r
+
+    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0):
         """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
         front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none.
-        contrast, grain, vignette, glow (around bright areas) and fade (of the blacks): effects on top of the light, 0 = none, 1 = the moment's setting."""
+        contrast, grain, vignette, glow (around bright areas) and fade (of the blacks): effects on top of the light, 0 = none, 1 = the moment's setting.
+        edge, rays, dust, streak, flare: see lens; 0 = none."""
         e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; fk = fk*strength; fs = fs*fill_light; k, s = unit(dk[0], dk[1], dk[2]*front), unit(*ds); f = self.f
         if blur_amount:
             w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
@@ -148,6 +180,7 @@ class Scene:
         r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
         qb, cb = p['haze']; b = haze*(qb*(.35+.65*near)*(1-.72*a)+.6*self.far*(1-a))
         r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))
+        if edge or rays or dust or streak or flare: r = self.lens(np.clip(r, 0, 1), p, edge, rays, dust, streak, flare)
         r = screen(r, .30*glow*blur(np.clip(r-.66, 0, 1), 16*e)) if glow else r
         c = p['contrast']*contrast; r = r*(1-c)+r*r*(3-2*r)*c; r = bvr(.024, .027, .042)*fade+r*(1-.04*fade)
         r *= (1-min(1, p['vignette']*vignette)*st(np.hypot((self.X-.50)/.78, (self.Y-.42)/.80), .45, 1.15))[..., None]

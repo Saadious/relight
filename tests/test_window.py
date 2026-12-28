@@ -30,7 +30,7 @@ for n in window.NAMES:
     if n != 'golden_hour': changes(lambda: (a.moment.set(n), a.pick_moment()), n)
 changes(lambda: gesture((.9, .3), (.2, .2), (.1, .15)), 'light'); picture('2_light')
 a.moment.set('night'); a.pick_moment(); settle(); ref = a.rendered.copy()
-for n, v in dict(strength=1.5, front=2.5, softness=2, darkness=1.6, fill_light=.3, backdrop=1.6, blur_amount=.6, haze=.4, exposure=.5, warmth=-.7, saturation=1.6, contrast=2, grain=3, vignette=2, glow=3, fade=2).items(): changes(adjust(n, v), n)
+for n, v in dict(strength=1.5, front=2.5, softness=2, darkness=1.6, fill_light=.3, backdrop=1.6, blur_amount=.6, haze=.4, exposure=.5, warmth=-.7, saturation=1.6, contrast=2, grain=3, vignette=2, glow=3, fade=2, flare=1, streak=1, rays=1, dust=1, edge=1).items(): changes(adjust(n, v), n)
 for n, c in dict(key=(255, 40, 200), sky=(0, 200, 120)).items(): a.swatches[n].trigger(); r.update(); assert a.picker.winfo_ismapped() and not a.sliders.winfo_ismapped() and a.wheel.winfo_height() > 100; changes(lambda: a.set_color(c), 'color '+n); assert a.color(n) == c and a.code.get() == '#%02x%02x%02x' % c or n == 'sky'
 picture('3_colors'); w = a.wheel; z = w.winfo_width(); click = lambda x, y: w.pick(types.SimpleNamespace(x=x, y=y))
 changes(lambda: click(z-1, z/2), 'wheel'); assert a.tints['sky'] == (255, 0, 0) == a.color('sky'); click(z/2, z/2); assert min(a.tints['sky']) >= 252, 'the center is white'; click(z/2, 0); assert a.tints['sky'][1] == 255 and a.tints['sky'][2] == 0, 'yellow-green at the top'

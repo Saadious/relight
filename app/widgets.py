@@ -55,7 +55,7 @@ class Button(Base):
     """kind: flat, toggle, primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
     def __init__(self, parent, label, action, kind='flat', var=None, value=True, icon=None):
         self.label_font = tkfont.Font(parent, family=BOLD if kind in ('primary', 'section') else FONT if kind in ('tool', 'color', 'link') else MEDIUM, size=9 if kind == 'tool' else 11 if kind == 'section' else 10); z = parent.winfo_fpixels('1i')/96; l = self.label_font.measure(label)/z
-        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 44), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
+        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 39), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
         self.label, self.action, self.kind, self.var, self.value, self.icon, self.picture, self.swatch = label, action, kind, var, value, icon, None, PANEL
         if var is not None: n = var.trace_add('write', lambda *a: self.draw()); self.bind('<Destroy>', lambda e: var.trace_remove('write', n))
         for e, v in (('<Enter>', True), ('<Leave>', False)): self.bind(e, lambda ev, v=v: (setattr(self, 'hover', v), self.draw()))
