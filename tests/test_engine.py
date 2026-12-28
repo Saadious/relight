@@ -21,6 +21,7 @@ s = m.Scene(im, np.zeros_like(ball), None, [(-5, -5, .1, .1)]); d = np.abs(s.ren
 two = (np.where((X-130)**2+(Y-150)**2 < 60**2, 22000, 3000)+np.where((X-400)**2+(Y-150)**2 < 80**2, 60000, 0)).clip(0, 65535).astype(np.uint16)      # a far and a near person
 faces = [(400/533, .5, .12, .2), (130/533, .5, .08, .15)]; t = m.guess_threshold(two, faces); s = m.Scene(im, two, t, faces)
 assert m.guess_threshold(two) > .33 > t+.05, 'the far person must not be background'; assert min(s.a[150, 130], s.v[150, 130], s.v[150, 400]) > .9 and s.a[20, 270] < .1
+wall = (np.where((X-260)**2+(Y-150)**2 < 60**2, .9, .4)*65535).astype(np.uint16); q = m.Scene(im, wall, .2, [(.49, .5, .05, .1)]); assert q.ao[150, 325:340].max() < .05, 'no dark halo on a wall behind someone'
 small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s.scale == 1 == m.Scene(im, two).scale
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground

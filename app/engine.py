@@ -30,9 +30,9 @@ def erase(im, mask):
     return cv2.inpaint(im, mask, 5*min(im.shape[:2])/1125, cv2.INPAINT_TELEA)
 
 def guess_threshold(depth, faces=()):
-    """Depth (0-1) that best separates near from far, with every face on the near side."""
+    """Depth (0-1) that best separates near from far, with every face, and the neck behind it, on the near side."""
     part = lambda c, r, T: slice(min(T-1, max(0, int((c-r/2)*T))), max(1, int((c+r/2)*T)+1))      # a face can be cut by the edge
-    near = [np.median(depth[part(y, b, depth.shape[0]), part(x, a, depth.shape[1])])/65535-.10 for x, y, a, b in faces]
+    near = [np.median(depth[part(y, b, depth.shape[0]), part(x, a, depth.shape[1])])/65535-.16 for x, y, a, b in faces]
     return max(.05, min([cv2.threshold((depth >> 8).astype(np.uint8), 0, 255, cv2.THRESH_OTSU)[0]/255]+near))
 
 def guess_face(depth, threshold):
@@ -104,6 +104,8 @@ class Scene:
         n = np.dstack([-gx*q-cv2.Sobel(d, cv2.CV_32F, 1, 0)*w, -gy*q-cv2.Sobel(d, cv2.CV_32F, 0, 1)*w, np.ones_like(h)])
         self.n = n/np.linalg.norm(n, axis=2, keepdims=True); r = 26*e
         self.ao = a*np.clip(sum(np.clip(blur(h, k*r)-h, 0, 1.2*k*r)/(1.2*k*r) for k in (.4, 1, 2.2))/3, 0, 1)
+        k = 2*round(90*e)+1; behind = blur(st(cv2.dilate(h, np.ones((k, k), np.uint8))-h, 200*e, 400*e), 6*e)      # a wall far behind a character: no dark halo around the outline
+        self.ao *= 1-behind*(1-np.clip(sum(gau(x, y, 1.2*i, 1.3*j, 3) for x, y, i, j in faces), 0, 1))
         self.eye_mask = sum(gau(x, y, .205*faces[i//2][2], .098*faces[i//2][3], 2) for i, (x, y) in enumerate(eyes))*st(L, .16, .34)
         self.shine = .10+.35*st(L, .72, .88)*a+.22*sum(gau(x, y+.5*b, .38*a, .18*b, 3) for x, y, a, b in faces)
         g = blur(np.random.default_rng(17).normal(0, 1, (H, W)).astype(np.float32), .7*e); self.grain = g/g.std()

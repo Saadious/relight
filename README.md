@@ -14,7 +14,8 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 - **Movable light:** drag it anywhere on the photo.
 - **Light:** main color, fill color, strength, side or front, shadow softness and darkness.
 - **Background:** brightness, blur, haze.
-- **Image:** exposure, cool or warm, saturation, contrast.
+- **Image:** exposure, cool or warm, saturation.
+- **Effects:** contrast, grain, vignette, glow, faded blacks. All off at first: Relight only changes the light unless you add them.
 - **Fixes:** correct the face or eye position, separate the character from the background, erase on-screen text.
 - **Export:** PNG and JPG at the original size, or a contact sheet of all six moments.
 
@@ -50,6 +51,7 @@ Good to know:
 ## Known limits
 
 - Works best on characters whose face is visible, alone or in a group. Cars and wide scenes without a visible face are not tuned yet.
+- Large lamps and headlights get darker with the rest at night.
 - If no face is found, its position is guessed from the silhouette and may need a manual fix.
 - Moment thumbnails show the default settings, not your adjustments.
 
