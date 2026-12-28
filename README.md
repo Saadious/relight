@@ -2,11 +2,13 @@
 <h1 align="center">Relight</h1>
 <p align="center">Change the light in a character screenshot, after it was taken.</p>
 
-![The Relight window](docs/screenshot.png)
+![The same photo: original, sunset, and a custom pink light](docs/before_after.jpg)
 
 Relight is a Windows app for GTA V character screenshots. It estimates how far every pixel is from the camera, then uses that depth to light the character again: the light really falls on the face, clothes and folds, and casts shadows.
 
 It runs entirely on your PC. Photos are never uploaded, and the original file is never overwritten.
+
+<p align="center"><img src="docs/light.webp" width="400" alt="Moving the light around the character"></p>
 
 ## What it does
 
@@ -24,6 +26,8 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 ![The six moments on one contact sheet](docs/moments.jpg)
 
 ## Use it
+
+![The Relight window](docs/screenshot.png)
 
 1. Start `Relight.exe`. The first start unpacks the program (about 330 MB) to `%LOCALAPPDATA%\Relight`.
 2. Drop a photo in the window, or paste one with Ctrl+V.
