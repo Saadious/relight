@@ -14,7 +14,7 @@ for n in sorted(os.listdir(SITE)):
         shutil.copytree(os.path.join(SITE, n), os.path.join(P, 'Lib', 'site-packages', n), ignore=without('tests', '*.lib', '*.pyi', 'opencv_videoio_ffmpeg*', 'direct_url.json', *(('transformers', 'quantization', 'tools', 'datasets', 'backend') if n == 'onnxruntime' else ())))
 with open(os.path.join(P, 'python310._pth'), 'w') as f: f.write('Lib\nDLLs\nLib\\site-packages\n..\\app\n')      # ignore any other Python on the PC
 A = os.path.join(D, 'app'); os.makedirs(os.path.join(A, 'model'))
-for f in ('window.py', 'widgets.py', 'engine.py', 'depth.py', 'relight.ico', 'model/model.onnx'): shutil.copy(os.path.join(ROOT, 'app', f), os.path.join(A, f))
+for f in ('window.py', 'widgets.py', 'engine.py', 'depth.py', 'relight.ico', 'model/model.onnx', 'model/faces.onnx', 'model/faces_LICENSE.txt'): shutil.copy(os.path.join(ROOT, 'app', f), os.path.join(A, f))
 apache = [os.path.join(r, f) for r, _, l in os.walk(SITE) for f in l if f.upper() == 'LICENSE.APACHE']; shutil.copy(apache[0], os.path.join(A, 'model', 'LICENSE.txt'))      # license of the depth model
 z = shutil.make_archive(D, 'zip', TMP, 'Relight'); S = os.path.join(TMP, 'launcher.cs'); exe = os.path.join(ROOT, 'dist', 'Relight.exe')
 with open(z, 'rb') as f: version = hashlib.sha256(f.read()).hexdigest()[:12]

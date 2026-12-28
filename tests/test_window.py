@@ -38,12 +38,14 @@ c.grab(E(x=8, y=5)); assert a.val['exposure'].get() == 1, 'clicking the label mu
 changes(lambda: c.set_value(0), 'slider at 0'); changes(lambda: a.film['midday'].trigger(), 'thumb'); assert a.moment.get() == 'midday'; a.film['night'].trigger(); settle()
 c.state(['disabled']); c.set_value(1); assert a.val['exposure'].get() == 0; c.state([]); a.tab.set('Light'); a.pick_tab()
 def tool(o): a.tool.set(o); a.pick_tool()
-tool('face'); picture('3_face'); vv = a.face; changes(lambda: gesture((.38, .27), (.6, .4), (.78, .52)), 'face'); assert a.face != vv
+tool('face'); picture('3_face'); vv = a.faces, a.eyes; assert len(a.faces) == 1 and len(a.eyes) == 2; changes(lambda: gesture((.38, .27), (.6, .4), (.78, .52)), 'face'); assert len(a.faces) == 1 and a.faces != vv[0], 'a box on a face must replace it'
 gesture((.5, .5)); assert len(a.history) == 1, 'a plain click must change nothing'
 tool('eyes'); changes(lambda: gesture((.48, .33), (.60, .39)), 'eyes'); picture('4_eyes')
 tool('eraser'); gesture(*[(.016, y) for y in np.linspace(0, .085, 12)]); d = np.abs(a.clean.astype(int)-a.im).sum(2) > 0; print('eraser: %d pixels changed, all at the edge: %s' % (d.sum(), not d[:, 60:].any())); assert d.any() and not d[:, 60:].any()
 for _ in range(3): a.undo()
-settle(); assert a.clean is a.im and a.face == vv and a.eyes is None and not a.history
+settle(); assert a.clean is a.im and (a.faces, a.eyes) == vv and not a.history
+tool('face'); gesture((.05, .05), (.2, .2)); assert len(a.faces) == 2 and len(a.eyes) == 4, 'a box elsewhere must add a face'; a.undo(); settle()
+a.faces, a.eyes = (), (); gesture((.05, .05), (.2, .2)); assert len(a.faces) == 1, 'a box must replace the guessed face'; a.undo(); a.faces, a.eyes = vv; a.request_render(); settle()
 a.show_original.set(True); a.draw(); picture('5_before'); a.show_original.set(False)
 base = f'{out}/output é'; F = window.filedialog; F.asksaveasfilename = lambda **k: base+'.png'; window.messagebox.askyesno = lambda *x, **k: False; warnings = []; window.messagebox.showwarning = lambda *x, **k: warnings.append(x)
 for s in ('.png', '.jpg'):

@@ -47,8 +47,8 @@ Good to know:
 
 ## Known limits
 
-- Made for one character, upright, seen from the front. Cars, groups and wide scenes are not tuned yet.
-- Face and eye positions are guessed from the silhouette and sometimes need a manual fix.
+- Works best on characters whose face is visible, alone or in a group. Cars and wide scenes without a visible face are not tuned yet.
+- If no face is found, its position is guessed from the silhouette and may need a manual fix.
 - Moment thumbnails show the default settings, not your adjustments.
 
 ## Credits

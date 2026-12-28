@@ -29,19 +29,24 @@ def erase(im, mask):
     """Eraser: replace the white area of the mask with its surroundings."""
     return cv2.inpaint(im, mask, 5*min(im.shape[:2])/1125, cv2.INPAINT_TELEA)
 
-def guess_threshold(depth):
-    """Depth (0-1) that best separates near from far."""
-    return cv2.threshold((depth >> 8).astype(np.uint8), 0, 255, cv2.THRESH_OTSU)[0]/255
+def guess_threshold(depth, faces=()):
+    """Depth (0-1) that best separates near from far, with every face on the near side."""
+    part = lambda c, r, T: slice(min(T-1, max(0, int((c-r/2)*T))), max(1, int((c+r/2)*T)+1))      # a face can be cut by the edge
+    near = [np.median(depth[part(y, b, depth.shape[0]), part(x, a, depth.shape[1])])/65535-.10 for x, y, a, b in faces]
+    return max(.05, min([cv2.threshold((depth >> 8).astype(np.uint8), 0, 255, cv2.THRESH_OTSU)[0]/255]+near))
 
 def guess_face(depth, threshold):
     """Ellipse (cx, cy, rx, ry) as fractions of width and height, from the top of the largest silhouette."""
     H, W = depth.shape; nb, lab, stats, _ = cv2.connectedComponentsWithStats((depth > threshold*65535).astype(np.uint8))
     if nb < 2: return .5, .35, .18, .12
     s = lab == 1+np.argmax(stats[1:, 4]); widths = s.sum(1); top = int(np.argmax(widths > .05*W))
-    # shortcut: assumes an upright head at the top of the silhouette, replace with a face detector if manual fixes become frequent
+    # shortcut: assumes an upright head at the top of the silhouette, only used when no face is detected
     head = slice(top, top+max(1, int(.10*H))); l = float(np.percentile(widths[head], 90))
     cx = float(np.nonzero(s[head])[1].mean())
     return cx/W, min(.95, (top+.90*l)/H), .38*l/W, .43*l/H
+
+def guess_eyes(face):
+    cx, cy, rx, ry = face; return tuple((cx+i*.5*rx, cy-.47*ry) for i in (-1, 1))
 
 def move_light(p, x, y):
     """Moment whose light is placed at (x, y), as fractions of the image."""
@@ -58,18 +63,19 @@ def tint(p, key=None, sky=None):
     return p
 
 class Scene:
-    def __init__(self, im, depth, threshold=None, face=None, eyes=None):
-        """im: BGR uint8; depth: uint16 of the same size; face: ellipse; eyes: two (x, y) points; positions are fractions of the image."""
+    def __init__(self, im, depth, threshold=None, faces=None, eyes=None):
+        """im: BGR uint8; depth: uint16 of the same size; faces: ellipses; eyes: two (x, y) points per face, in the same order; positions are fractions of the image."""
         assert im.shape[:2] == depth.shape, 'photo and depth sizes differ'
         H, W = depth.shape; self.e = e = min(H, W)/1125; self.f = f = im.astype(np.float32)/255; pr = depth.astype(np.float32)/65535
         self.threshold = threshold = guess_threshold(depth) if threshold is None else threshold
-        self.face = cx, cy, rx, ry = guess_face(depth, threshold) if face is None else face
-        self.eyes = eyes = [(cx+i*.5*rx, cy-.47*ry) for i in (-1, 1)] if eyes is None else eyes
+        self.scale = min(1, max(a for _, _, a, _ in faces)*W/(.18*min(H, W))) if faces else 1      # small characters get small shadows; .18: face size in a portrait
+        self.faces = faces = faces or [guess_face(depth, threshold)]; eyes = eyes or [p for q in faces for p in guess_eyes(q)]
         Y, X = np.mgrid[0:H, 0:W].astype(np.float32); self.X, self.Y = X/W, Y/H; L = f.mean(2)
         gau = lambda x, y, a, b, p: np.exp(-(((self.X-x)/a)**2+((self.Y-y)/b)**2)**p)
         self.a = a = blur(st(pr, threshold-.05, threshold+.05), .8*e); self.far = st(threshold-pr, 0, .15)
-        inside = gau(cx, cy, rx, ry, 1) > .5; pv = float(np.median(pr[inside])) if inside.any() else .6
-        self.v = v = gau(cx, cy, rx, ry, 3)*st(pr, pv-.17, pv-.10)
+        v = np.zeros_like(pr)
+        for q in faces: inside = gau(*q, 1) > .5; pv = float(np.median(pr[inside])) if inside.any() else .6; v = np.maximum(v, gau(*q, 3)*st(pr, pv-.17, pv-.10))
+        self.v = v
         k = 1500*e; self.h = h = blur(cv2.bilateralFilter(pr*k, 0, .02*k, 4*e), 2.2*e)
         subject = pr[a > .5]; self.ceiling = (float(np.median(subject)) if subject.size else 1)*k+.15*k      # an arm reaching to the camera must not block all the light
         gx, gy = (cv2.Sobel(h, cv2.CV_32F, *o, scale=1/8) for o in ((1, 0), (0, 1)))
@@ -78,13 +84,13 @@ class Scene:
         n = np.dstack([-gx*q-cv2.Sobel(d, cv2.CV_32F, 1, 0)*w, -gy*q-cv2.Sobel(d, cv2.CV_32F, 0, 1)*w, np.ones_like(h)])
         self.n = n/np.linalg.norm(n, axis=2, keepdims=True); r = 26*e
         self.ao = a*np.clip(sum(np.clip(blur(h, k*r)-h, 0, 1.2*k*r)/(1.2*k*r) for k in (.4, 1, 2.2))/3, 0, 1)
-        self.eye_mask = sum(gau(x, y, .205*rx, .098*ry, 2) for x, y in eyes)*st(L, .16, .34)
-        self.shine = .10+.35*st(L, .72, .88)*a+.22*gau(cx, cy+.5*ry, .38*rx, .18*ry, 3)
+        self.eye_mask = sum(gau(x, y, .205*faces[i//2][2], .098*faces[i//2][3], 2) for i, (x, y) in enumerate(eyes))*st(L, .16, .34)
+        self.shine = .10+.35*st(L, .72, .88)*a+.22*sum(gau(x, y+.5*b, .38*a, .18*b, 3) for x, y, a, b in faces)
         g = blur(np.random.default_rng(17).normal(0, 1, (H, W)).astype(np.float32), .7*e); self.grain = g/g.std()
 
     def shadow(self, l, reach, soft, steps=36):
         """Share of light blocked: step towards the light and check whether the relief rises above the ray."""
-        H, W = self.h.shape; q = .5; g = cv2.resize(self.h, (round(W*q), round(H*q)), interpolation=cv2.INTER_AREA); reach, soft = reach*self.e, soft*self.e
+        H, W = self.h.shape; q = .5; g = cv2.resize(self.h, (round(W*q), round(H*q)), interpolation=cv2.INTER_AREA); reach, soft = (q*self.e*self.scale for q in (reach, soft))
         top = np.minimum(g, self.ceiling); lxy = max(float(np.hypot(l[0], l[1])), 1e-3); ux, uy, mz = l[0]/lxy, l[1]/lxy, l[2]/lxy; o = np.zeros_like(g)
         for t in np.linspace(.02, 1, steps)**1.4*reach:
             v = cv2.warpAffine(top, np.float32([[1, 0, -ux*t*q], [0, 1, -uy*t*q]]), (g.shape[1], g.shape[0]), borderMode=cv2.BORDER_REPLICATE)

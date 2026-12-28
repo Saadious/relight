@@ -4,10 +4,10 @@ from concurrent.futures import ThreadPoolExecutor
 from tkinter import colorchooser, filedialog, messagebox
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
 import engine
-from depth import depth_map
+from depth import depth_map, find_faces
 from widgets import Button, Slider, BACK, PANEL, LINE, DIM, GREY, TEXT
 NAMES = {'dawn': 'Dawn', 'midday': 'Midday', 'golden_hour': 'Golden hour', 'sunset': 'Sunset', 'blue_hour': 'Blue hour', 'night': 'Night'}
-TOOLS = {'light': ('Light', 'Drag the light across the photo.'), 'face': ('Face', 'Drag a box around the face, corner to corner.'),
+TOOLS = {'light': ('Light', 'Drag the light across the photo.'), 'face': ('Face', 'Drag a box around a face, corner to corner.'),
           'eyes': ('Eyes', 'Drag each red dot onto an eye.'), 'eraser': ('Eraser', 'Paint over the text to remove, then release.')}
 SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / Front', 'front', .3, 3, 1), ('Shadow softness', 'softness', .3, 3, 1), ('Shadow darkness', 'darkness', 0, 1.6, 1), ('Fill strength', 'fill_light', 0, 2, 1)),
             'Background': (('Brightness', 'backdrop', 0, 2, 1), ('Blur', 'blur_amount', 0, 1, 0), ('Haze', 'haze', 0, 1, 0)),
@@ -45,9 +45,9 @@ def accept_drops(root, action):
         root.after(100, poll)
     root.update_idletasks(); h = int(root.wm_frame(), 16); root.drop_proc = T(message); old = u.SetWindowLongPtrW(h, -4, root.drop_proc); s.DragAcceptFiles(h, 1); poll()
 
-def thumbnails(im, depth, threshold, face):
-    """The six moments as small images framed on the face."""
-    s = engine.Scene(*engine.shrink(im, depth, 220), threshold, face); H, W = s.h.shape; w = min(W, round(H*1.04)); h = min(H, round(w/1.04)); x, y = (int(min(max(c*T-t/2, 0), T-t)) for c, T, t in ((face[0], W, w), (face[1], H, h)))
+def thumbnails(im, depth, threshold, faces):
+    """The six moments as small images framed on the faces."""
+    s = engine.Scene(*engine.shrink(im, depth, 220), threshold, faces); face = np.mean(s.faces, 0); H, W = s.h.shape; w = min(W, round(H*1.04)); h = min(H, round(w/1.04)); x, y = (int(min(max(c*T-t/2, 0), T-t)) for c, T, t in ((face[0], W, w), (face[1], H, h)))
     return {n: Image.fromarray(s.render(engine.M[n])[y:y+h, x:x+w, ::-1]) for n in NAMES}
 
 class App:
@@ -113,7 +113,7 @@ class App:
     def request_render(self):
         self.dirty = True
         if self.im is None or self.rendering: return
-        self.dirty, self.rendering = False, True; k = (self.version, self.val['threshold'].get(), self.face, self.eyes); im, depth, p, o = self.clean, self.depth, self.light_setup(), self.render_options()
+        self.dirty, self.rendering = False, True; k = (self.version, *self.scene_setup()); im, depth, p, o = self.clean, self.depth, self.light_setup(), self.render_options()
         def f():
             if k != self.key: self.scene = engine.Scene(*engine.shrink(im, depth, 450), *k[1:]); self.key = k
             return self.scene.render(p, **o)
@@ -124,6 +124,7 @@ class App:
             if self.dirty: self.request_render()
         self.wait_for(self.pool.submit(f), done)
     def light_setup(self): p = engine.tint(engine.M[self.moment.get()], **self.tints); return p if self.lum is None else engine.move_light(p, *self.lum)
+    def scene_setup(self): return self.val['threshold'].get(), self.faces, self.eyes      # no face: the engine guesses one
     def render_options(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
 
     # --- files
@@ -136,9 +137,9 @@ class App:
     def load(self, path_in, depth=None):
         def f():
             im = read_image(path_in); d = depth_map(im[..., ::-1]) if depth is None else depth
-            s = engine.guess_threshold(d); v = engine.guess_face(d, s); return im, d, s, v, thumbnails(im, d, s, v)
+            q = find_faces(im); v = tuple(c for c, _ in q); s = engine.guess_threshold(d, v); return im, d, s, engine.guess_face(d, s), v, sum((o for _, o in q), ()), thumbnails(im, d, s, v)
         def done(q):
-            self.im, self.depth, s, self.face, thumbs = q; self.clean = self.im; self.eyes = None; self.path_in = os.path.abspath(path_in); self.version += 1; self.history = []; self.lum = self.rendered = None
+            self.im, self.depth, s, self.guess, self.faces, self.eyes, thumbs = q; self.clean = self.im; self.path_in = os.path.abspath(path_in); self.version += 1; self.history = []; self.lum = self.rendered = None
             self.val['threshold'].set(s); self.show_original.set(False); n = os.path.basename(path_in); self.r.title(f'Relight - {n}'); self.file_name.set(n if len(n) < 31 else n[:14]+'...'+n[-14:]); self.request_render()
             for m, i in thumbs.items(): self.film[m].picture = i; self.film[m].draw()
         self.run_long('Computing depth, a few seconds (about 30 without a graphics card)...', f, done)
@@ -155,13 +156,13 @@ class App:
     def save(self):
         b = self.ask_name(NAMES[self.moment.get()].lower().replace(' ', '_'))
         if not b: return
-        im, depth, k, p, o = self.clean, self.depth, (self.val['threshold'].get(), self.face, self.eyes), self.light_setup(), self.render_options()
+        im, depth, k, p, o = self.clean, self.depth, self.scene_setup(), self.light_setup(), self.render_options()
         def f(): write_image(b, engine.Scene(im, depth, *k).render(p, **o)); return b
         self.run_long('Saving at full size...', f, self.saved)
     def save_contact_sheet(self):
         b = self.ask_name('contact_sheet')
         if not b: return
-        im, depth, k, o = self.clean, self.depth, (self.val['threshold'].get(), self.face, self.eyes), self.render_options()
+        im, depth, k, o = self.clean, self.depth, self.scene_setup(), self.render_options()
         def f():      # every moment keeps its own light position and colors
             s = engine.Scene(*engine.shrink(im, depth, 720), *k); write_image(b, contact_sheet({n: s.render(engine.M[n], **o) for n in NAMES})); return b
         self.run_long('Creating the contact sheet...', f, self.saved)
@@ -180,13 +181,13 @@ class App:
             x, y = self.light_position()
             t = round(26*self.z); i = Image.new('RGBA', (4*t, 4*t)); d = ImageDraw.Draw(i); q = 4*t/26; [d.ellipse((13*q-r*q, 13*q-r*q, 13*q+r*q, 13*q+r*q), outline=l, fill=f, width=round(k*q)) for r, l, f, k in ((13, '#000000a0', None, 4), (12, 'white', None, 2), (6, None, self.color('key'), 0))]
             self.marker = ImageTk.PhotoImage(i.resize((t, t), Image.LANCZOS), master=self.r); c.create_image(ox+x*lw, oy+y*lh, image=self.marker)
-        elif o == 'face': [disc(*(self.draft_face or self.face), outline=l, width=k) for l, k in (('black', 4), ('white', 2))]
+        elif o == 'face': [disc(*v, outline=l, width=k) for v in ([self.draft_face] if self.draft_face else self.faces or [self.guess]) for l, k in (('black', 4), ('white', 2))]
         elif o == 'eyes':
             for x, y in self.eye_points(): disc(x, y, 8*u[0], 8*u[1], outline='#ff4d4d', width=3)
         elif self.stroke:
             e = max(2, .025*min(lw, lh)); t = [(ox+x*lw, oy+y*lh) for x, y in self.stroke]; c.create_line(*sum(t+t[-1:], ()), fill='#ff4d4d', width=e, capstyle='round', joinstyle='round')
     def light_position(self): return self.lum or tuple(min(1, max(0, v)) for v in engine.M[self.moment.get()]['center'])
-    def eye_points(self): cx, cy, rx, ry = self.face; return self.eyes or tuple((cx+i*.5*rx, cy-.47*ry) for i in (-1, 1))
+    def eye_points(self): return self.eyes or engine.guess_eyes(self.guess)
     def pick_moment(self): self.lum = None; self.tints = {}; self.show_colors(); self.request_render()
     def show_colors(self):
         for n, b in self.swatches.items(): b.swatch = self.color(n); b.draw()
@@ -205,7 +206,7 @@ class App:
 
     # --- mouse and keyboard
     def locate(self, ev): x, y, l, h = self.image_box; return min(1, max(0, (ev.x-x)/l)), min(1, max(0, (ev.y-y)/h))
-    def remember(self): self.history = self.history[-19:]+[(self.clean, self.face, self.eyes)]
+    def remember(self): self.history = self.history[-19:]+[(self.clean, self.faces, self.eyes)]
     def on_press(self, ev):
         self.canvas.focus_set()
         if not self.ready() or self.show_original.get(): return
@@ -218,23 +219,28 @@ class App:
         x, y = self.locate(ev); a, b = self.start
         if self.gesture == 'light': self.lum = (x, y); self.request_render()
         elif self.gesture == 'face': self.draft_face = ((a+x)/2, (b+y)/2, max(abs(x-a)/2, .001), max(abs(y-b)/2, .001))
-        elif self.gesture == 'eyes': q = list(self.eye_points()); q[self.eye_mask] = (x, y); self.eyes = tuple(q)
+        elif self.gesture == 'eyes': q = list(self.eye_points()); q[self.eye_mask] = (x, y); self.eyes = tuple(q); self.faces = self.faces or (self.guess,)
         else: self.stroke.append((x, y))
         self.draw()
     def on_release(self, ev):
         o = getattr(self, 'gesture', None); self.gesture = None
         if o == 'face' and self.draft_face:
-            if min(self.draft_face[2:]) > .01: self.remember(); self.face = self.draft_face; self.eyes = None      # a plain click changes nothing
+            if min(self.draft_face[2:]) > .01: self.remember(); self.set_face(self.draft_face)      # a plain click changes nothing
             self.draft_face = None
         elif o == 'eraser' and self.stroke:
             h, w = self.im.shape[:2]; z = np.zeros((h, w), np.uint8); e = max(2, round(.025*min(h, w))); t = np.int32([(x*(w-1), y*(h-1)) for x, y in self.stroke])
             cv2.polylines(z, [t], False, 255, e); [cv2.circle(z, tuple(map(int, q)), e//2, 255, -1) for q in t]
             self.stroke = None; self.remember(); self.clean = engine.erase(self.clean, z); self.version += 1
         if o in ('face', 'eyes', 'eraser'): self.request_render(); self.draw()
+    def set_face(self, v):
+        """Replace the face at this place, or add one."""
+        inside = lambda p, q: ((p[0]-q[0])/q[2])**2+((p[1]-q[1])/q[3])**2 < 1; n = len(self.faces)
+        i = min((i for i, q in enumerate(self.faces) if inside(v, q) or inside(q, v)), key=lambda i: np.hypot(self.faces[i][0]-v[0], self.faces[i][1]-v[1]), default=n)
+        self.faces = self.faces[:i]+(v,)+self.faces[i+1:]; self.eyes = self.eyes[:2*i]+engine.guess_eyes(v)+self.eyes[2*i+2:]
     def on_arrow(self, dx, dy):
         if self.ready() and self.tool.get() == 'light': x, y = self.light_position(); self.lum = (min(1, max(0, x+dx)), min(1, max(0, y+dy))); self.request_render()
     def undo(self):
-        if self.history: self.clean, self.face, self.eyes = self.history.pop(); self.version += 1; self.request_render()
+        if self.history: self.clean, self.faces, self.eyes = self.history.pop(); self.version += 1; self.request_render()
 
 if __name__ == '__main__':
     try: ctypes.windll.shcore.SetProcessDpiAwareness(1)      # sharp text on scaled displays
