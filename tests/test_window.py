@@ -58,15 +58,15 @@ def name(old=None, text=None):
     a.name_preset(old); w = a.naming; w.attributes('-alpha', 0); w.name.delete(0, 'end'); w.name.insert(0, text or ''); r.update(); picture('8_preset', w); w.name.event_generate('<Return>'); r.update(); w.name.focus_force() if w.winfo_exists() else None; r.update(); return w
 def confirm(w):      # the test window has no keyboard focus: use the button
     if w.winfo_exists(): [c for c in w.winfo_children()[-1].winfo_children()][0].trigger()
-a.film['night'].trigger(); a.lum = (.2, .3); a.tints = {'key': (255, 50, 170)}; a.val['grain'].set(2); a.val['strength'].set(1.5); a.request_render(); settle(); look = a.rendered.copy()
+a.film['night'].trigger(); a.lum = (.2, .3); a.tints = {'key': (255, 50, 170)}; a.val['grain'].set(2); a.val['strength'].set(1.5); w = next(s for s in a.pages['Lens'].winfo_children() if s.label == 'Particles'); w.choose('Rain'); assert a.val['dust'].get() == 1, 'choosing a style must show it'; settle(); look = a.rendered.copy()
 w = name(); confirm(w); assert w.winfo_exists() and not a.presets, 'a name is needed'; w.destroy()
 confirm(name(text='Neon')); settle(); assert [q['name'] for q in a.presets] == ['Neon'] and a.look.get() == '*Neon' and a.tiles['Neon'].picture
-a.film['midday'].trigger(); settle(); assert a.val['grain'].get() == 0 and a.val['strength'].get() == 1, 'leaving a preset puts the sliders back'
-a.tiles['Neon'].trigger(); settle(); assert (a.rendered == look).all(), 'a preset must give the same image'; picture('9_presets')
+a.film['midday'].trigger(); settle(); assert a.val['grain'].get() == 0 and a.val['strength'].get() == 1 and a.styles['dust'].get() == 'Dust', 'leaving a preset puts the sliders back'
+a.tiles['Neon'].trigger(); settle(); assert a.styles['dust'].get() == 'Rain' and (a.rendered == look).all(), 'a preset must give the same image'; picture('9_presets')
 confirm(name('Neon', 'Neon 2')); assert list(a.tiles) == ['Neon 2'] and a.look.get() == '*Neon 2'
 saved = window.clean_presets(up.load_settings()['presets']); assert saved == window.clean_presets(a.presets) and saved[0]['light'] == (.2, .3), 'presets must survive a restart'
 assert window.clean_presets(['x', {}, {'name': 'a', 'moment': 'no'}, {'name': 'a', 'moment': 'night', 'light': [1]}, {'name': 'a', 'moment': 'night', 'values': {'grain': 'x'}}, None]) == [] == window.clean_presets(None)
-assert window.clean_presets([{'name': 'a', 'moment': 'night', 'values': {'grain': 99, 'zzz': 1}}])[0]['values'] == {'grain': 3}
+assert window.clean_presets([{'name': 'a', 'moment': 'night', 'values': {'grain': 99, 'zzz': 1}, 'styles': {'dust': 'Rain', 'flare': 'no', 'zzz': 'x'}}])[0] == {'name': 'a', 'moment': 'night', 'light': None, 'tints': {}, 'values': {'grain': 3}, 'styles': {'dust': 'Rain'}}, 'presets of 1.1.0 have no styles'
 keep = a.presets; a.presets = [{**keep[0], 'name': f'P{i}'} for i in range(12)]; a.show_presets_list(); r.update(); a.list.yview_moveto(1); r.update(); assert a.list.yview()[0] > .2, 'many presets must scroll'; a.presets = keep; a.show_presets_list(); r.update()
 window.messagebox.askyesno = lambda *x, **k: True; a.delete_preset('Neon 2'); assert not a.presets and a.look.get() == 'night'; a.reset(); settle()
 a.show_presets.set(False); a.toggle_presets(); r.update(); assert not a.side.winfo_ismapped(); a.show_presets.set(True); a.toggle_presets(); r.update(); assert a.side.winfo_ismapped()

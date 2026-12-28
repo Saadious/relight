@@ -20,6 +20,10 @@ p = m.move_light({**m.M['midday'], 'amb': (1, 1, 1), 'key': (m.M['midday']['key'
 s = m.Scene(im, np.zeros_like(ball), None, [(-5, -5, .1, .1)]); d = np.abs(s.render(p).astype(int)-im)[im < 170]; assert d.max() <= 1, 'neutral light and no effect must give the photo itself, except eyes and highlights'
 dark = np.full_like(im, 30); s = m.Scene(dark, ball, .4, [(260/533, .5, .1, .2)]); look = lambda x, y, **k: s.render(m.move_light(m.M['night'], x, y), **k).astype(int); gain = lambda x, y, **k: look(x, y, **k)-look(x, y)
 for n in ('flare', 'streak', 'rays', 'dust', 'edge'): g = gain(.1, .1, **{n: 1}); assert g.min() >= -1 and g.max() > 20, n+' must only add light'
+seen = []
+for n, l in m.STYLES.items():
+    for q in l: g = gain(.1, .1, **{n: 1, 'styles': {n: q}}); assert g.min() >= -1 and g.max() > 15, (n, q); assert all(np.abs(g-o).max() > 5 for o in seen), (n, q, 'looks like another one'); seen.append(g)
+assert (look(.1, .1, dust=1, styles={}) == look(.1, .1, dust=1, styles={'dust': 'Dust'})).all()
 assert gain(.1, .1, flare=1)[25:35, 48:58].mean() > 100 > 3*gain(260/533, .55, flare=1)[160:170, 255:265].mean(), 'the character hides the flare'; assert gain(.1, .1, rays=1)[60, 100].mean() > 2*gain(.1, .1, rays=1)[170, 260].mean()
 two = (np.where((X-130)**2+(Y-150)**2 < 60**2, 22000, 3000)+np.where((X-400)**2+(Y-150)**2 < 80**2, 60000, 0)).clip(0, 65535).astype(np.uint16)      # a far and a near person
 faces = [(400/533, .5, .12, .2), (130/533, .5, .08, .15)]; t = m.guess_threshold(two, faces); s = m.Scene(im, two, t, faces)

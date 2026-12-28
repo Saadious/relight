@@ -116,14 +116,28 @@ class Wheel(Base):
         self.im = ImageTk.PhotoImage(i, master=self); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
 
 class Slider(Base):
-    """Label, value (100 = the moment's own setting) and slider; double-click = start value."""
-    def __init__(self, parent, label, var, a, b, start, action):
-        super().__init__(parent, 100, 44); self.label, self.var, self.a, self.b, self.action, self.grabbed = label, var, a, b, action, False; var.trace_add('write', lambda *q: self.draw())
+    """style, styles: variable and names of the kinds to choose from, next to the label.
+    Label, value (100 = the moment's own setting) and slider; double-click = start value."""
+    def __init__(self, parent, label, var, a, b, start, action, style=None, styles=()):
+        super().__init__(parent, 100, 44); self.style, self.styles = style, styles; self.label_font, self.style_font = tkfont.Font(self, family=FONT, size=10), tkfont.Font(self, family=MEDIUM, size=10); self.label, self.var, self.a, self.b, self.action, self.grabbed = label, var, a, b, action, False; var.trace_add('write', lambda *q: self.draw())
         self.bind('<Button-1>', self.grab); self.bind('<B1-Motion>', self.drag); self.bind('<Double-Button-1>', lambda e: (setattr(self, 'grabbed', False), self.set_value(start)))
+        if style:
+            n = style.trace_add('write', lambda *q: self.draw()); self.bind('<Destroy>', lambda e: style.trace_remove('write', n))
+            for t, s in (('Up', -1), ('Down', 1)): self.bind(f'<{t}>', lambda e, s=s: self.choose(styles[(styles.index(style.get())+s) % len(styles)]))
         for t, s in (('Left', -1), ('Right', 1)): self.bind(f'<{t}>', lambda e, s=s: self.set_value(self.var.get()+s*(b-a)/50))
     def set_value(self, v):
         if not self.disabled: self.var.set(min(self.b, max(self.a, v))); self.action()
+    def choose(self, name):
+        if self.disabled: return
+        self.style.set(name)
+        if self.var.get() == 0: self.var.set(1)      # otherwise the choice would show nothing
+        self.action()
     def grab(self, e):
+        x = self.label_font.measure(self.label)
+        if self.style and not self.disabled and e.y <= 20*self.z and x < e.x < x+self.style_font.measure(self.style.get())+34*self.z:
+            m = tk.Menu(self, tearoff=0, bg=RAISED, fg=TEXT, activebackground=TEXT, activeforeground=PANEL, bd=0, activeborderwidth=round(3*self.z), font=self.style_font)
+            for n in self.styles: m.add_command(label='  '+n+'  ', command=lambda n=n: self.choose(n))
+            self.menu = m; m.tk_popup(self.winfo_rootx()+x, self.winfo_rooty()+round(20*self.z)); return
         self.grabbed = e.y > 20*self.z; self.drag(e)      # clicking the label changes nothing
     def drag(self, e):
         r = 8*self.z
@@ -136,4 +150,6 @@ class Slider(Base):
             y, x = 32*k, 8*k+t*(w*S-16*k); d.rounded_rectangle((0, y-1.5*k, w*S-1, y+1.5*k), 1.5*k, fill=LINE); d.rounded_rectangle((0, y-1.5*k, x, y+1.5*k), 1.5*k, fill=c)
             d.ellipse((x-10*k, y-10*k, x+10*k, y+10*k), fill=FOCUS if self.focus_get() == self else self['bg']); d.ellipse((x-7*k, y-7*k, x+7*k, y+7*k), fill=c)
         self.im = smooth(w, h, self['bg'], f); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
-        self.create_text(0, 9*self.z, text=self.label, font=(FONT, 10), fill=c, anchor='w'); self.create_text(w, 9*self.z, text='%+d' % n if self.a < 0 and n else n, font=(MEDIUM, 10), fill=DIM if self.disabled else GREY, anchor='e')
+        self.create_text(0, 9*self.z, text=self.label, font=(FONT, 10), fill=c, anchor='w')
+        if self.style:
+            x = self.label_font.measure(self.label)+10*self.z; q = DIM if self.disabled else GREY; self.create_text(x, 9*self.z, text=self.style.get(), font=self.style_font, fill=q, anchor='w'); x += self.style_font.measure(self.style.get())+6*self.z; z = self.z; self.create_line(x, 7.5*z, x+4*z, 11.5*z, x+8*z, 7.5*z, fill=q, width=1.5*z, capstyle='round', joinstyle='round'); self.create_text(w, 9*self.z, text='%+d' % n if self.a < 0 and n else n, font=(MEDIUM, 10), fill=DIM if self.disabled else GREY, anchor='e')

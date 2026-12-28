@@ -13,7 +13,7 @@ SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / front', 'front'
             'Background': (('Brightness', 'backdrop', 0, 2, 1), ('Blur', 'blur_amount', 0, 1, 0), ('Haze', 'haze', 0, 1, 0)),
             'Image': (('Exposure', 'exposure', -1, 1, 0), ('Cool / warm', 'warmth', -1, 1, 0), ('Saturation', 'saturation', 0, 2, 1)),
             'Effects': (('Contrast', 'contrast', 0, 3, 0), ('Grain', 'grain', 0, 3, 0), ('Vignette', 'vignette', 0, 2, 0), ('Glow', 'glow', 0, 3, 0), ('Faded blacks', 'fade', 0, 3, 0)),
-            'Lens': (('Lens flare', 'flare', 0, 2, 0), ('Light streak', 'streak', 0, 2, 0), ('Light rays', 'rays', 0, 2, 0), ('Dust', 'dust', 0, 2, 0), ('Edge light', 'edge', 0, 2, 0)),
+            'Lens': (('Lens flare', 'flare', 0, 2, 0), ('Light streak', 'streak', 0, 2, 0), ('Light rays', 'rays', 0, 2, 0), ('Particles', 'dust', 0, 2, 0), ('Edge light', 'edge', 0, 2, 0)),
             'Separation': (('Character / background', 'threshold', .05, .95, .35),)}      # label, setting, minimum, maximum, start value
 
 def read_image(path_in):
@@ -62,7 +62,7 @@ def clean_presets(l):
             if q['moment'] not in NAMES or not q['name'].strip(): continue
             light = q.get('light'); light = None if light is None else tuple(min(1, max(0, float(v))) for v in light); assert light is None or len(light) == 2
             tints = {n: tuple(min(255, max(0, int(v))) for v in c) for n, c in q.get('tints', {}).items() if n in ('key', 'sky')}; assert all(len(c) == 3 for c in tints.values())
-            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}))
+            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}, styles={n: v for n, v in q.get('styles', {}).items() if v in engine.STYLES.get(n, ())}))
         except (AssertionError, AttributeError, KeyError, TypeError, ValueError): pass
     return out
 
@@ -76,7 +76,7 @@ class App:
         self.incoming = self.shown = self.mini = self.preset = None; self.step = 0; self.rings = {}; self.settings = update.load_settings(); self.presets = clean_presets(self.settings['presets'])
         root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(660), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
         self.moment, self.look, self.tool, self.tab, self.show_original, self.show_presets = tk.StringVar(value='golden_hour'), tk.StringVar(value='golden_hour'), tk.StringVar(value='light'), tk.StringVar(value='Light'), tk.BooleanVar(), tk.BooleanVar(value=True)
-        self.val = {n: tk.DoubleVar(value=v) for l in SLIDERS.values() for _, n, _, _, v in l}; self.cmd = []; self.tints = {}
+        self.val = {n: tk.DoubleVar(value=v) for l in SLIDERS.values() for _, n, _, _, v in l}; self.styles = {n: tk.StringVar(value=l[0]) for n, l in engine.STYLES.items()}; self.cmd = []; self.tints = {}
         root.columnconfigure(2, weight=1); root.rowconfigure(1, weight=1)
         # top bar
         top = tk.Frame(root, bg=PANEL, padx=e(16), pady=e(11)); top.grid(row=0, column=0, columnspan=4, sticky='ew'); right = dict(side='right', padx=(e(4), 0))
@@ -106,7 +106,7 @@ class App:
                 k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(14))); k.columnconfigure((0, 1), weight=1, uniform='x')
                 for i, (n, x) in enumerate(dict(key='Main color', sky='Fill color').items()): b = self.swatches[n] = self.track(Button(k, x, self.click_color, 'color', self.coloring, n)); b.grid(row=0, column=i, sticky='w')
                 self.picker = self.build_picker(g, e); g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x')
-            for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render)).pack(fill='x', pady=(0, e(8)))
+            for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))).pack(fill='x', pady=(0, e(8)))
         self.pick_tab(); self.show_colors()
         # photo
         self.canvas = c = tk.Canvas(root, bg=BACK, highlightthickness=1, highlightbackground=BACK, highlightcolor=LINE, takefocus=1, width=1, height=1); c.grid(row=1, column=2, sticky='nsew', padx=e(8), pady=e(8))
@@ -184,7 +184,8 @@ class App:
         self.wait_for(self.fine_pool.submit(f), done)
     def light_setup(self): p = engine.tint(engine.M[self.moment.get()], **self.tints); return p if self.lum is None else engine.move_light(p, *self.lum)
     def scene_setup(self): return self.val['threshold'].get(), self.faces, self.eyes      # no face: the engine guesses one
-    def render_options(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
+    def values(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
+    def render_options(self): return {**self.values(), 'styles': {n: v.get() for n, v in self.styles.items()}}
 
     # --- settings and updates
     def in_background(self, f, done):
@@ -353,6 +354,7 @@ class App:
         for l in SLIDERS.values():
             for _, n, _, _, v in l:
                 if n != 'threshold': self.val[n].set(v)
+        for n, v in self.styles.items(): v.set(engine.STYLES[n][0])
     def reset(self): self.reset_sliders(); self.pick_look()
     def pick_tab(self):
         self.open_tab = self.tab.get()
@@ -376,10 +378,11 @@ class App:
         self.lay_out([*self.tiles.values(), self.track(Button(self.shelf, 'Save this look', self.name_preset, 'add'))])
         for b in self.shelf.winfo_children(): b.state([] if self.ready() else ['disabled'])
     def preset_look(self, q):
-        p = engine.tint(engine.M[q['moment']], **q['tints']); return p if q['light'] is None else engine.move_light(p, *q['light']), dict(q['values'])
+        p = engine.tint(engine.M[q['moment']], **q['tints']); return p if q['light'] is None else engine.move_light(p, *q['light']), {**q['values'], 'styles': q['styles']}
     def use_preset(self, q):
         self.reset_sliders(); self.preset = q['name']; self.moment.set(q['moment']); self.lum = q['light']; self.tints = dict(q['tints'])
         for n, v in q['values'].items(): self.val[n].set(v)
+        for n, v in q['styles'].items(): self.styles[n].set(v)
         self.show_colors(); self.request_render()
     def store_presets(self): self.settings['presets'] = self.presets; update.save_settings(self.settings); self.show_presets_list()
     def preset_menu(self, n, x, y):
@@ -392,7 +395,7 @@ class App:
     def name_preset(self, old=None):
         """Small window to name the current look, or to rename a preset."""
         if not self.ready(): return
-        w, e, q = self.dialog('Rename' if old else 'Save this look'); look = dict(name='', moment=self.moment.get(), light=self.lum, tints=dict(self.tints), values=self.render_options()) if not old else next(k for k in self.presets if k['name'] == old)
+        w, e, q = self.dialog('Rename' if old else 'Save this look'); look = dict(name='', moment=self.moment.get(), light=self.lum, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
         i = self.mini(*self.preset_look(look)); w.preview = ImageTk.PhotoImage(i.resize((e(172), e(134)), Image.LANCZOS), master=w); tk.Label(w, image=w.preview, bd=0).grid(row=0, column=0, rowspan=4, padx=(0, e(20)))
         tk.Label(w, text='Rename this preset' if old else 'Save this look', **{**q, 'font': (BOLD, 13)}).grid(row=0, column=1, sticky='w'); box = tk.Frame(w, bg='#242424', padx=e(10), pady=e(7), highlightthickness=e(1), highlightbackground=GREY); box.grid(row=1, column=1, sticky='ew', pady=e(8)); name = w.name = tk.Entry(box, width=26, bg='#242424', fg=TEXT, insertbackground=TEXT, selectbackground=DIM, relief='flat', highlightthickness=0, bd=0, font=(FONT, 11)); name.insert(0, old or ''); name.pack(fill='x'); name.focus_set(); name.select_range(0, 'end')
         note = w.note = tk.Label(w, text='Keeps the light, colors, sliders and effects.', **{**q, 'fg': GREY}); note.grid(row=2, column=1, sticky='w')
