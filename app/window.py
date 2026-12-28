@@ -4,7 +4,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from tkinter import colorchooser, filedialog, messagebox
 from PIL import Image, ImageDraw, ImageFont, ImageGrab, ImageOps, ImageTk
 import engine, update
-from depth import depth_map, find_faces
+from depth import depth_map, find_faces, upscale
 from widgets import Button, Slider, icon, loader, BACK, SIDE, PANEL, LINE, DIM, GREY, TEXT, FONT, MEDIUM, BOLD
 NAMES = {'dawn': 'Dawn', 'midday': 'Midday', 'golden_hour': 'Golden hour', 'sunset': 'Sunset', 'blue_hour': 'Blue hour', 'night': 'Night'}
 TOOLS = {'light': ('Light', 'Drag the light across the photo.'), 'face': ('Face', 'Drag a box around a face, corner to corner.'),
@@ -77,7 +77,7 @@ class App:
         root.columnconfigure(2, weight=1); root.rowconfigure(1, weight=1)
         # top bar
         top = tk.Frame(root, bg=PANEL, padx=e(16), pady=e(11)); top.grid(row=0, column=0, columnspan=4, sticky='ew'); right = dict(side='right', padx=(e(4), 0))
-        self.track(Button(top, 'Save', self.save, 'primary')).pack(**right); Button(top, 'Settings', self.open_settings, 'icon', icon='settings').pack(**right); self.track(Button(top, 'Contact sheet', self.save_contact_sheet)).pack(**right); self.track(Button(top, 'Before / after', self.draw, var=self.show_original)).pack(**right)
+        self.track(Button(top, 'Save', self.save, 'primary')).pack(**right); self.double = tk.BooleanVar(); self.track(Button(top, 'Upscale ×2', self.explain_upscale, 'toggle', self.double)).pack(**right); Button(top, 'Settings', self.open_settings, 'icon', icon='settings').pack(**right); self.track(Button(top, 'Contact sheet', self.save_contact_sheet)).pack(**right); self.track(Button(top, 'Before / after', self.draw, var=self.show_original)).pack(**right)
         self.open_buttons = [Button(top, 'Paste', self.paste), Button(top, 'Open', self.open_dialog)]; [b.pack(**right) for b in self.open_buttons]
         self.update_button = Button(top, 'Update available', self.open_settings, 'block'); self.panel = None; self.found = None; self.progress = 0; self.update_text = tk.StringVar(value='')
         self.file_name, self.status = tk.StringVar(), tk.StringVar()
@@ -143,7 +143,7 @@ class App:
         if self.incoming is not self.shown: self.draw()
         self.step = (self.step+1) % 48; s = round(96*self.z)
         if self.step not in self.rings: self.rings[self.step] = ImageTk.PhotoImage(loader(self.step, s), master=self.r)
-        self.canvas.itemconfigure('ring', image=self.rings[self.step]); self.r.after(33, self.spin)
+        self.canvas.itemconfigure('ring', image=self.rings[self.step]); self.canvas.itemconfigure('message', text=self.message); self.r.after(33, self.spin)
     def request_render(self):
         self.dirty = True
         if self.im is None or self.rendering: return
@@ -243,10 +243,14 @@ class App:
         return b if not existing or messagebox.askyesno('Relight', f"Replace {' and '.join(existing)}?", parent=self.r) else None
     def saved(self, b): self.status.set(f'Saved: {os.path.basename(b)}.png and .jpg')
     def save(self):
-        b = self.ask_name(NAMES[self.moment.get()].lower().replace(' ', '_'))
+        double = self.double.get(); b = self.ask_name(NAMES[self.moment.get()].lower().replace(' ', '_')+('_x2' if double else ''))
         if not b: return
         im, depth, k, p, o = self.clean, self.depth, self.scene_setup(), self.light_setup(), self.render_options()
-        def f(): write_image(b, engine.Scene(im, depth, *k).render(p, **o)); return b
+        def f():
+            if not double: write_image(b, engine.Scene(im, depth, *k).render(p, **o)); return b
+            r = engine.Scene(im, depth, *k).render(p, **{**o, 'grain': 0}); r = upscale(r, lambda v: setattr(self, 'message', f'Enlarging, {100*v:.0f} %'))
+            if o['grain']: h, w = r.shape[:2]; r = (np.clip(engine.add_grain(r.astype(np.float32)/255, engine.film_noise(h, w, min(h, w)/1125), o['grain']), 0, 1)*255+.5).astype(np.uint8)      # after: the model would erase it
+            self.message = 'Saving'; write_image(b, r); return b
         self.run_long('Saving at full size', f, self.saved)
     def save_contact_sheet(self):
         b = self.ask_name('contact_sheet')
@@ -285,7 +289,7 @@ class App:
         if i is not None:
             h, w = i.shape[:2]; q = min((L-28)/w, (H-28)/h)
             if q > 0: self.picture = ImageTk.PhotoImage(Image.fromarray((cv2.resize(i, (max(1, round(w*q)), max(1, round(h*q))), interpolation=cv2.INTER_AREA if q < 1 else cv2.INTER_CUBIC)*.36).astype(np.uint8)[..., ::-1]), master=self.r); c.create_image(L/2, H/2, image=self.picture)
-        c.create_image(L/2, H/2-16*z, tags='ring', image=self.rings.get(self.step, '')); c.create_text(L/2, H/2+54*z, text=self.message, fill=TEXT, font=(BOLD, 12))
+        c.create_image(L/2, H/2-16*z, tags='ring', image=self.rings.get(self.step, '')); c.create_text(L/2, H/2+54*z, text=self.message, tags='message', fill=TEXT, font=(BOLD, 12))
     def light_position(self): return self.lum or tuple(min(1, max(0, v)) for v in engine.M[self.moment.get()]['center'])
     def eye_points(self): return self.eyes or engine.guess_eyes(self.guess)
     def pick_moment(self):
@@ -356,6 +360,7 @@ class App:
             w.destroy(); self.store_presets(); self.tiles[n].picture = i; self.tiles[n].draw()
             if not old or self.preset == old: self.preset = n; self.look.set('*'+n)
         g = tk.Frame(w, bg=PANEL); g.grid(row=3, column=1, sticky='w', pady=(e(12), 0)); Button(g, 'Rename' if old else 'Save preset', ok, 'primary').pack(side='left'); Button(g, 'Cancel', w.destroy).pack(side='left', padx=e(6)); name.bind('<Return>', ok); self.naming = w
+    def explain_upscale(self): self.status.set('Saves twice as large. Takes longer.' if self.double.get() else TOOLS[self.tool.get()][1])
     def pick_tool(self): self.show_original.set(False); self.status.set(TOOLS[self.tool.get()][1]); self.draw()
 
     # --- mouse and keyboard

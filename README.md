@@ -18,6 +18,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 - **Effects:** contrast, grain, vignette, glow, faded blacks. All off at first: Relight only changes the light unless you add them.
 - **Fixes:** correct the face or eye position, separate the character from the background, erase on-screen text.
 - **Presets:** save your own looks and use them on any photo.
+- **Upscale:** optional, saves twice as large with sharper details.
 - **Export:** PNG and JPG at the original size, or a contact sheet of all six moments.
 
 ![The six moments on one contact sheet](docs/moments.jpg)

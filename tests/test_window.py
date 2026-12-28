@@ -81,6 +81,8 @@ for s in ('.png', '.jpg'):
     if os.path.exists(base+s): os.remove(base+s)
 t = time.time(); a.save(); settle(); print('saving %.1fs' % (time.time()-t)); p, j = (window.read_image(base+s) for s in ('.png', '.jpg')); assert p.shape == j.shape == a.im.shape
 small = cv2.resize(p, a.rendered.shape[1::-1], interpolation=cv2.INTER_AREA); e = np.abs(small.astype(int)-a.rendered).mean(); print('file against preview: %.1f out of 255' % e); assert e < 5
+real_up = window.upscale; ups = []; window.upscale = lambda im, p: (ups.append(im.shape), p(.5), cv2.resize(im, None, fx=2, fy=2))[2]; names = []; F.asksaveasfilename = lambda **k: (names.append(k['initialfile']), f'{out}/big.png')[1]; assert not a.double.get(), 'the upscaler must be off at first'
+a.double.set(True); a.explain_upscale(); picture('10_upscale'); a.val['grain'].set(1); a.save(); settle(); assert window.read_image(f'{out}/big.png').shape == (4000, 2250, 3) and ups == [a.im.shape] and names[0].endswith('_x2'); a.double.set(False); a.val['grain'].set(0); window.upscale = real_up; F.asksaveasfilename = lambda **k: base+'.png'
 m = os.path.getmtime(base+'.png'); a.save(); settle(); assert os.path.getmtime(base+'.png') == m, 'refusal to overwrite was ignored'
 F.asksaveasfilename = lambda **k: src[:-5]+'.png'; a.path_in = src[:-5]+'.png'; assert a.ask_name('x') is None and warnings; a.path_in = src
 F.asksaveasfilename = lambda **k: f'{out}/sheet'; window.messagebox.askyesno = lambda *x, **k: True; t = time.time(); a.save_contact_sheet(); settle(); print('contact sheet %.1fs' % (time.time()-t))

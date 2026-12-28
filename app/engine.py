@@ -25,6 +25,12 @@ def shrink(im, depth, side=375):
     """Small copy for the preview."""
     q = min(1, side/min(depth.shape)); return [cv2.resize(v, None, fx=q, fy=q, interpolation=cv2.INTER_AREA) for v in (im, depth)]
 
+def film_noise(H, W, e): g = blur(np.random.default_rng(17).normal(0, 1, (H, W)).astype(np.float32), .7*e); return g/g.std()
+
+def add_grain(r, noise, amount):
+    """r: image from 0 to 1; the grain is strongest in the middle tones."""
+    q = r.mean(2); return r+(noise*.011*amount*(.45+1.8*q*(1-q)))[..., None]
+
 def erase(im, mask):
     """Eraser: replace the white area of the mask with its surroundings."""
     return cv2.inpaint(im, mask, 5*min(im.shape[:2])/1125, cv2.INPAINT_TELEA)
@@ -108,7 +114,7 @@ class Scene:
         self.ao *= 1-behind*(1-np.clip(sum(gau(x, y, 1.2*i, 1.3*j, 3) for x, y, i, j in faces), 0, 1))
         self.eye_mask = sum(gau(x, y, .205*faces[i//2][2], .098*faces[i//2][3], 2) for i, (x, y) in enumerate(eyes))*st(L, .16, .34)
         self.shine = .10+.35*st(L, .72, .88)*a+.22*sum(gau(x, y+.5*b, .38*a, .18*b, 3) for x, y, a, b in faces)
-        g = blur(np.random.default_rng(17).normal(0, 1, (H, W)).astype(np.float32), .7*e); self.grain = g/g.std()
+        self.grain = film_noise(H, W, e)
 
     def shadow(self, l, reach, soft, steps=36):
         """Share of light blocked: step towards the light and check whether the relief rises above the ray."""
@@ -147,5 +153,5 @@ class Scene:
         r *= (1-min(1, p['vignette']*vignette)*st(np.hypot((self.X-.50)/.78, (self.Y-.42)/.80), .45, 1.15))[..., None]
         r = np.clip(r, 0, 1); r = 1-(1-r)**(2**exposure) if exposure > 0 else r*2**exposure
         r = r*bvr(1+.2*warmth, 1, 1-.2*warmth); q = r@bvr(.299, .587, .114); r = q[..., None]*(1-saturation)+r*saturation
-        q = r.mean(2); r += (self.grain*.011*grain*(.45+1.8*q*(1-q)))[..., None]
+        if grain: r = add_grain(r, self.grain, grain)
         return (np.clip(r, 0, 1)*255+.5).astype(np.uint8)

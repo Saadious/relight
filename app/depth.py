@@ -1,11 +1,11 @@
-# Depth of a photo with ONNX Runtime (bright = near), and the faces in it
+# The three models: depth of a photo (bright = near), faces in it, and enlargement
 import os, traceback, cv2, numpy as np, onnxruntime as ort
-MODEL, FACES = (os.path.join(os.path.dirname(os.path.abspath(__file__)), 'model', n) for n in ('model.onnx', 'faces.onnx'))
+MODEL, FACES, UPSCALE = (os.path.join(os.path.dirname(os.path.abspath(__file__)), 'model', n) for n in ('model.onnx', 'faces.onnx', 'upscale.onnx'))
 
-def session(gpu=False):
+def session(gpu=False, model=None):
     o = ort.SessionOptions(); o.intra_op_num_threads = 6
     if gpu: o.enable_mem_pattern = False      # required by DirectML; high_performance: the real graphics card on laptops that have two
-    return ort.InferenceSession(MODEL, o, providers=([('DmlExecutionProvider', {'performance_preference': 'high_performance'})] if gpu else [])+['CPUExecutionProvider'])
+    return ort.InferenceSession(model or MODEL, o, providers=([('DmlExecutionProvider', {'performance_preference': 'high_performance'})] if gpu else [])+['CPUExecutionProvider'])
 
 def compute_depth(rgb, s, side=1036):
     """rgb uint8 -> 16-bit map of the same size."""
@@ -31,3 +31,17 @@ def depth_map(rgb):
     """Graphics card, or processor if it fails; the model is reloaded for each photo (<1 s) to give the card its memory back."""
     try: return compute_depth(rgb, session(True))
     except Exception: traceback.print_exc(); return compute_depth(rgb, session())
+
+def enlarge(im, s, progress, largest=700, pad=36):
+    """BGR image -> twice as large, tile by tile to spare the memory; pad: overlap, so that no seam shows."""
+    H, W = im.shape[:2]; h, w = (-(-T//-(-T//largest)) for T in (H, W)); out = np.zeros((2*H, 2*W, 3), np.uint8); name = s.get_inputs()[0].name      # h, w: equal tiles, all the same size
+    x = cv2.copyMakeBorder(im, pad, pad+h, pad, pad+w, cv2.BORDER_REPLICATE)[..., ::-1]; tiles = [(a, b) for a in range(0, H, h) for b in range(0, W, w)]
+    for i, (a, b) in enumerate(tiles):
+        v = s.run(None, {name: x[a:a+h+2*pad, b:b+w+2*pad].transpose(2, 0, 1)[None].astype(np.float32)/255})[0][0].transpose(1, 2, 0)      # the model enlarges 4 times
+        v = cv2.resize(v, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)[2*pad:2*(pad+h), 2*pad:2*(pad+w), ::-1]; q = out[2*a:2*(a+h), 2*b:2*(b+w)]; q[:] = (np.clip(v[:q.shape[0], :q.shape[1]], 0, 1)*255+.5).astype(np.uint8); progress((i+1)/len(tiles))
+    return out
+
+def upscale(im, progress=lambda v: None):
+    """Graphics card, or processor if it fails."""
+    try: return enlarge(im, session(True, UPSCALE), progress)
+    except Exception: traceback.print_exc(); return enlarge(im, session(False, UPSCALE), progress)

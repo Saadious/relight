@@ -3,3 +3,4 @@ __pycache__/
 dist/
 *.onnx
 !app/model/faces.onnx
+!app/model/upscale.onnx

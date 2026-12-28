@@ -32,4 +32,7 @@ assert m.find_ground(cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1)/np.f
 import depth
 l = depth.find_faces(cv2.imdecode(np.fromfile(os.path.join(HERE, 'sample.webp'), np.uint8), 1)); assert len(l) == 1 and np.allclose(l[0][0], (.59, .385, .19, .12), atol=.02), l
 assert depth.find_faces(im) == []
+s = depth.session(False, depth.UPSCALE); g = cv2.imdecode(np.fromfile(os.path.join(HERE, 'sample.webp'), np.uint8), 1)[500:801, 400:733]; seen = []; r = depth.enlarge(g, s, seen.append)
+assert r.shape == (602, 666, 3) and seen[-1] == 1 and np.abs(r.astype(int)-cv2.resize(g, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)).mean() < 3, 'same image, larger'
+assert np.abs(r.astype(int)-depth.enlarge(g, s, seen.append, 130)).max() <= 6, 'no seam between tiles'; assert depth.enlarge(g[:3, :5], s, seen.append).shape == (6, 10, 3)
 print('edge cases ok')
