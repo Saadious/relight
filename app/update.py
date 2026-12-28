@@ -6,7 +6,7 @@ NAME, EXE = os.environ.get('RELIGHT_NAME', 'Relight'), os.environ.get('RELIGHT_E
 SETTINGS = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), NAME, 'settings.json')
 
 def load_settings():
-    s = {'check_updates': True}
+    s = {'check_updates': True, 'presets': []}
     try:
         with open(SETTINGS, encoding='utf8') as f: s.update(json.load(f))
     except (OSError, ValueError, TypeError): pass      # none yet, or damaged: start values
@@ -14,7 +14,8 @@ def load_settings():
 
 def save_settings(s):
     os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
-    with open(SETTINGS, 'w', encoding='utf8') as f: json.dump(s, f)
+    with open(SETTINGS+'.new', 'w', encoding='utf8') as f: json.dump(s, f, indent=1)
+    os.replace(SETTINGS+'.new', SETTINGS)      # a crash while writing must not lose the presets
 
 def number(v): return tuple(int(x) for x in v.lstrip('v').split('.'))
 

@@ -17,6 +17,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 - **Image:** exposure, cool or warm, saturation.
 - **Effects:** contrast, grain, vignette, glow, faded blacks. All off at first: Relight only changes the light unless you add them.
 - **Fixes:** correct the face or eye position, separate the character from the background, erase on-screen text.
+- **Presets:** save your own looks and use them on any photo.
 - **Export:** PNG and JPG at the original size, or a contact sheet of all six moments.
 
 ![The six moments on one contact sheet](docs/moments.jpg)
@@ -24,7 +25,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 ## Use it
 
 1. Start `Relight.exe`. The first start unpacks the program (about 330 MB) to `%LOCALAPPDATA%\Relight`.
-2. Drop a photo in the window.
+2. Drop a photo in the window, or paste one with Ctrl+V.
 3. Pick a moment, drag the light, adjust, then click **Save**.
 
 Good to know:
@@ -32,7 +33,8 @@ Good to know:
 - Double-click a slider to put it back to its start value.
 - The app is not signed, so Windows may show a warning. Only continue if you got the file from someone you trust.
 - Relight looks for a new version on GitHub when it starts, and installs it if you ask. You can turn this off in **Settings**. Nothing about you or your photos is sent.
-- To uninstall, delete `Relight.exe` and the folder `%LOCALAPPDATA%\Relight`.
+- Right-click a preset to rename or delete it.
+- To uninstall, delete `Relight.exe` and the folder `%LOCALAPPDATA%\Relight`. Your presets are in that folder too.
 
 **Requirements:** 64-bit Windows 10 or 11. Opening a photo takes about 5 seconds on an RTX 4070. If the graphics card cannot be used, Relight switches to the processor, which takes about 30 seconds.
 

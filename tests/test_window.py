@@ -18,8 +18,8 @@ def picture(name, r=r):
     e = (ctypes.c_int32*10)(40, w, -h, 1 | 32 << 16); d = np.zeros((h, w, 4), np.uint8); g.GetDIBits(m, b, 0, h, d.ctypes.data_as(ctypes.c_void_p), e, 0); print(name, 'brightness', d[..., :3].mean().round(1)); Image.fromarray(d[..., 2::-1]).save(f'{out}/{name}.png')
 def gesture(*pts):
     x, y, l, h = a.image_box; e = [types.SimpleNamespace(x=x+p*l, y=y+q*h) for p, q in pts]; a.on_press(e[0]); [a.on_drag(k) for k in e[1:]]; a.on_release(e[-1]); settle()
-r.update(); picture('0_empty'); assert not a.ready() and not a.open_button.disabled
-t = time.time(); a.load(src, None if real else cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1)); settle(); print('opening %.1fs' % (time.time()-t)); picture('1_open')
+r.update(); picture('0_empty'); assert not a.ready() and not a.open_buttons[0].disabled
+seen = []; draw_busy = a.draw_busy; a.draw_busy = lambda L, H: (draw_busy(L, H), seen.append(a.incoming is not None)); t = time.time(); a.load(src, None if real else cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1)); settle(); print('opening %.1fs' % (time.time()-t)); picture('1_open'); assert seen[0] == False and seen[-1] and a.rings, 'the ring, then the photo under it'
 if real: print('real depth ok'); r.destroy(); sys.exit()
 def changes(f, what):
     v = a.rendered.copy(); f(); settle(); e = np.abs(v.astype(int)-a.rendered); print('%-12s changes the image by %.2f, at most %d' % (what, e.mean(), e.max())); assert e.max() >= 4, what
@@ -42,11 +42,30 @@ def until(f):
     t = time.time()
     while not f(): assert time.time()-t < 10 and not errors, errors; r.update(); time.sleep(.01)
 until(lambda: checks and not a.updating); assert not a.update_text.get() and not a.update_button.winfo_ismapped()
-a.open_settings(); a.panel.attributes('-alpha', 0); r.update(); a.panel.choice.invoke(); assert up.load_settings() == {'check_updates': False}; a.update_action.trigger(); until(lambda: 'latest' in a.update_text.get())
+a.open_settings(); a.panel.attributes('-alpha', 0); r.update(); a.panel.choice.invoke(); assert not up.load_settings()['check_updates']; a.update_action.trigger(); until(lambda: 'latest' in a.update_text.get())
 up.EXE = 'x'; up.find_update = lambda: dict(version='9.9.9', size=180*10**6); a.update_action.trigger(); until(lambda: a.found); r.update(); assert a.update_button.winfo_ismapped() and a.update_action.label == 'Download and install'; picture('6_update'); picture('6_settings', a.panel)
 def broken(u, p): raise OSError('simulated')
 up.install = broken; a.update_action.trigger(); until(lambda: 'nothing was changed' in a.update_text.get()); assert a.found, 'it must be possible to try again'
 asked = []; window.messagebox.askyesno = lambda *x, **k: asked.append(x); up.install = lambda u, p: p(1); a.update_action.trigger(); until(lambda: asked); assert not a.found and not a.update_button.winfo_ismapped() and a.update_action.disabled; a.panel.destroy(); up.EXE = None
+r.after(300, lambda: picture('7_loading')); a.run_long('Reading the depth', lambda: time.sleep(1), lambda q: None); settle()
+# presets
+def name(old=None, text=None):
+    a.name_preset(old); w = a.naming; w.attributes('-alpha', 0); w.name.delete(0, 'end'); w.name.insert(0, text or ''); r.update(); picture('8_preset', w); w.name.event_generate('<Return>'); r.update(); w.name.focus_force() if w.winfo_exists() else None; r.update(); return w
+def confirm(w):      # the test window has no keyboard focus: use the button
+    if w.winfo_exists(): [c for c in w.winfo_children()[-1].winfo_children()][0].trigger()
+a.film['night'].trigger(); a.lum = (.2, .3); a.tints = {'key': (255, 50, 170)}; a.val['grain'].set(2); a.val['strength'].set(1.5); a.request_render(); settle(); look = a.rendered.copy()
+w = name(); confirm(w); assert w.winfo_exists() and not a.presets, 'a name is needed'; w.destroy()
+confirm(name(text='Neon')); settle(); assert [q['name'] for q in a.presets] == ['Neon'] and a.look.get() == '*Neon' and a.tiles['Neon'].picture
+a.film['midday'].trigger(); settle(); assert a.val['grain'].get() == 0 and a.val['strength'].get() == 1, 'leaving a preset puts the sliders back'
+a.tiles['Neon'].trigger(); settle(); assert (a.rendered == look).all(), 'a preset must give the same image'; picture('9_presets')
+confirm(name('Neon', 'Neon 2')); assert list(a.tiles) == ['Neon 2'] and a.look.get() == '*Neon 2'
+saved = window.clean_presets(up.load_settings()['presets']); assert saved == window.clean_presets(a.presets) and saved[0]['light'] == (.2, .3), 'presets must survive a restart'
+assert window.clean_presets(['x', {}, {'name': 'a', 'moment': 'no'}, {'name': 'a', 'moment': 'night', 'light': [1]}, {'name': 'a', 'moment': 'night', 'values': {'grain': 'x'}}, None]) == [] == window.clean_presets(None)
+assert window.clean_presets([{'name': 'a', 'moment': 'night', 'values': {'grain': 99, 'zzz': 1}}])[0]['values'] == {'grain': 3}
+keep = a.presets; a.presets = [{**keep[0], 'name': f'P{i}'} for i in range(12)]; a.show_presets_list(); r.update(); a.list.yview_moveto(1); r.update(); assert a.list.yview()[0] > .2, 'many presets must scroll'; a.presets = keep; a.show_presets_list(); r.update()
+window.messagebox.askyesno = lambda *x, **k: True; a.delete_preset('Neon 2'); assert not a.presets and a.look.get() == 'night'; a.reset(); settle()
+a.show_presets.set(False); a.toggle_presets(); r.update(); assert not a.side.winfo_ismapped(); a.show_presets.set(True); a.toggle_presets(); r.update(); assert a.side.winfo_ismapped()
+a.heads['Image'].trigger(); assert a.pages['Image'].winfo_manager(); a.heads['Image'].trigger(); assert not a.pages['Image'].winfo_manager(), 'a second click closes a section'; a.tab.set('Light'); a.pick_tab()
 def tool(o): a.tool.set(o); a.pick_tool()
 tool('face'); picture('3_face'); vv = a.faces, a.eyes; assert len(a.faces) == 1 and len(a.eyes) == 2; changes(lambda: gesture((.38, .27), (.6, .4), (.78, .52)), 'face'); assert len(a.faces) == 1 and a.faces != vv[0], 'a box on a face must replace it'
 gesture((.5, .5)); assert len(a.history) == 1, 'a plain click must change nothing'
@@ -75,6 +94,11 @@ assert a.dropped == src and not received, 'a photo dropped during a job must wai
 on_drop(f'{out}/output é.png'); t = time.time()
 while len(received) < 2 and time.time()-t < 5: r.update(); time.sleep(.01)
 assert received[1:] == [os.path.abspath(f'{out}/output é.png')], received; a.load = real_load; print('drag and drop ok')
+# paste: nothing, a file, an image
+grab = window.ImageGrab.grabclipboard; info = []; window.messagebox.showinfo = lambda *x, **k: info.append(x); window.ImageGrab.grabclipboard = lambda: None; a.paste(); assert info and a.path_in == src
+a.load = received.append; window.ImageGrab.grabclipboard = lambda: [src]; a.paste(); assert received[-1] == src; a.load = real_load
+fake = window.depth_map; window.depth_map = lambda x: cv2.resize(cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1), x.shape[1::-1]); window.ImageGrab.grabclipboard = lambda: Image.open(src).resize((450, 800)).convert('RGBA'); a.paste(); settle(); window.depth_map = fake; window.ImageGrab.grabclipboard = grab
+assert a.im.shape == (800, 450, 3) and a.path_in is None and a.file_name.get() == 'Pasted image'; F.asksaveasfilename = lambda **k: (info.append(k), '')[1]; a.save(); assert info[-1]['initialfile'].startswith('pasted_image_'); print('paste ok')
 a.show_error = lambda e: errors.append(repr(e)); a.load(__file__); t = time.time()
 while a.busy and time.time()-t < 10: r.update(); time.sleep(.01)
 assert errors and a.ready(), 'a bad file must show an error and keep the photo'; assert open(src, 'rb').read() == original; print('all good'); r.destroy()

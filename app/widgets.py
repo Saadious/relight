@@ -1,8 +1,10 @@
 # Buttons, sliders and icons, drawn large and scaled down: tkinter alone has no smooth rounded corners
-import tkinter as tk
+import ctypes, functools, glob, os, tkinter as tk, numpy as np
 from tkinter import font as tkfont
-from PIL import Image, ImageDraw, ImageTk
-BACK, PANEL, RAISED, LINE, DIM, GREY, TEXT, FOCUS = '#161617', '#222224', '#3a3a3d', '#48484b', '#6c6c70', '#a9a9ad', '#f2f2f2', '#6aa7ff'
+from PIL import Image, ImageChops, ImageDraw, ImageTk
+BACK, SIDE, PANEL, RAISED, LINE, DIM, GREY, TEXT, FOCUS = '#3b3b3b', '#333333', '#2c2c2c', '#4d4d4d', '#5a5a5a', '#858585', '#bcbcbc', '#f3f3f3', '#6aa7ff'      # neutral greys: they do not tint the photo
+FONT, MEDIUM, BOLD = 'Bricolage Grotesque', 'Bricolage Grotesque Medium', 'Bricolage Grotesque SemiBold'
+for p in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', '*.ttf')): ctypes.windll.gdi32.AddFontResourceExW(p, 0x10, 0)      # for this program only, nothing is installed
 S = 4      # supersampling factor
 
 def smooth(w, h, background, f):
@@ -20,7 +22,25 @@ def icon(d, name, x, y, k, c):
         disc(9, 9, 5.8, 7.8, outline=c, width=t); d.arc(P((6.4, 8.2), (11.6, 13)), 30, 150, fill=c, width=t); disc(7, 7.6, .9, .9, fill=c); disc(11, 7.6, .9, .9, fill=c)
     elif name == 'eyes':
         b = lambda s: [((1-u)**2*1.5+2*u*(1-u)*9+u*u*16.5, 9+s*2*u*(1-u)*11) for u in (i/14 for i in range(15))]; segment(*b(-1)); segment(*b(1)); disc(9, 9, 2.6, 2.6, outline=c, width=t)
+    elif name == 'settings':
+        for v, a in ((5.5, 11), (12.5, 7)): segment((2, v), (a-2, v)); segment((a+2, v), (16, v)); disc(a, v, 2, 2, outline=c, width=t)
+    elif name == 'photo': d.rounded_rectangle(P((2, 3), (16, 15)), 2*k, outline=c, width=t); segment((3, 12.5), (6.5, 9), (9.5, 12), (11.8, 9.8), (15, 12.6)); disc(11.8, 6.4, 1.2, 1.2, outline=c, width=t)
+    elif name == 'presets': [d.rounded_rectangle(P((x, y), (x+5.6, y+5.6)), 1.4*k, outline=c, width=t) for x in (2.6, 9.8) for y in (2.6, 9.8)]
+    elif name == 'plus': segment((9, 4), (9, 14)); segment((4, 9), (14, 9))
+    elif name == 'minus': segment((4, 9), (14, 9))
     elif name == 'eraser': segment((6.5, 15.5), (2.5, 11.5), (10.5, 3.5), (15.5, 8.5), (8.5, 15.5)); segment((6.5, 7.5), (11.5, 12.5)); segment((6, 15.5), (16, 15.5))
+
+@functools.lru_cache(None)
+def loader(i, size, steps=48):
+    """Step i of the loading ring: the ball of the logo, lit by a light that travels around it."""
+    z = size*3; c, q, w = z/2, .43*z, max(3, round(.026*z)); a = 2*np.pi*i/steps-np.pi/2; lx, ly = np.cos(a), np.sin(a); key = np.array((255, 164, 92))
+    Y, X = (np.mgrid[0:z, 0:z]-c)/(.27*z); d = X*X+Y*Y; side = X*lx+Y*ly; up = np.sqrt(np.clip(1-d, 0, 1))
+    ball = key*np.clip(.86*side+.45*up, 0, 1)[..., None]**1.2+np.array((84, 112, 214))*.85*np.clip(.1*up-.8*side, 0, 1)[..., None]+14
+    im = Image.fromarray(np.dstack([np.clip(ball, 0, 255), 255*(d <= 1)]).astype(np.uint8), 'RGBA'); g = ImageDraw.Draw(im); box = (c-q, c-q, c+q, c+q); g.ellipse(box, outline='#6a6a6a', width=w)
+    for j in range(60): k = (1-j/60)**1.4; b = np.degrees(a)-2.2*j; g.arc(box, b-2.6, b, fill=tuple(int(v) for v in key*k+106*(1-k)), width=w)
+    x, y = c+(q-w/2)*lx, c+(q-w/2)*ly
+    for s, f in ((.058, '#ffffff'), (.038, '#ffa45c')): g.ellipse((x-s*z, y-s*z, x+s*z, y+s*z), fill=f)
+    return im.resize((size, size), Image.LANCZOS)
 
 class Base(tk.Canvas):
     """Drawn area usable with mouse and keyboard (the blue ring only shows for the keyboard)."""
@@ -32,12 +52,12 @@ class Base(tk.Canvas):
         if self.focus_get() == self: d.rounded_rectangle((0, 0, w*S-1, h*S-1), r, outline=FOCUS, width=round(2*self.z*S))
 
 class Button(Base):
-    """kind: flat, primary, block, tool, tab, thumb, color; var and value: the choice whose state it shows."""
+    """kind: flat, primary, block, link, icon, tool, section, thumb, add, color; var and value: the choice whose state it shows."""
     def __init__(self, parent, label, action, kind='flat', var=None, value=True, icon=None):
-        self.label_font = tkfont.Font(parent, family='Segoe UI Semibold' if kind == 'primary' else 'Segoe UI', size=9 if kind in ('tool', 'thumb') else 10); z = parent.winfo_fpixels('1i')/96; l = self.label_font.measure(label)/z
-        w, h = dict(tool=(60, 56), tab=(l+4, 34), thumb=(104, 100), color=(l+40, 34)).get(kind, (l+28, 34)); super().__init__(parent, w, h)
+        self.label_font = tkfont.Font(parent, family=BOLD if kind in ('primary', 'section') else FONT if kind in ('tool', 'color', 'link') else MEDIUM, size=9 if kind == 'tool' else 11 if kind == 'section' else 10); z = parent.winfo_fpixels('1i')/96; l = self.label_font.measure(label)/z
+        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 44), thumb=(123, 96), add=(123, 96), color=(l+38, 34), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
         self.label, self.action, self.kind, self.var, self.value, self.icon, self.picture, self.swatch = label, action, kind, var, value, icon, None, PANEL
-        if var is not None: var.trace_add('write', lambda *a: self.draw())
+        if var is not None: n = var.trace_add('write', lambda *a: self.draw()); self.bind('<Destroy>', lambda e: var.trace_remove('write', n))
         for e, v in (('<Enter>', True), ('<Leave>', False)): self.bind(e, lambda ev, v=v: (setattr(self, 'hover', v), self.draw()))
         self.bind('<ButtonRelease-1>', lambda e: 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height() and self.trigger()); self.bind('<space>', lambda e: self.trigger()); self.bind('<Return>', lambda e: self.trigger())
     def trigger(self):
@@ -45,27 +65,32 @@ class Button(Base):
         if self.var is not None: self.var.set(not self.var.get() if isinstance(self.var, tk.BooleanVar) else self.value)
         self.action()
     def draw(self):
-        w, h = self.winfo_width(), self.winfo_height(); g, k = self.kind, self.z*S; selected = self.var is not None and self.var.get() == self.value and not self.disabled
+        w, h = self.winfo_width(), self.winfo_height(); g, z, k = self.kind, self.z, self.z*S; selected = self.var is not None and self.var.get() == self.value and not self.disabled; hover = self.hover and not self.disabled
         if w < 2: return
-        c = DIM if self.disabled else BACK if g == 'primary' else TEXT if selected or self.hover or g not in ('tool', 'tab') else GREY; r = (8 if g == 'thumb' else 7)*k
+        c = DIM if self.disabled else PANEL if g == 'primary' or g == 'thumb' and selected else TEXT if selected or hover or g not in ('tool', 'link') else GREY; r = 9*k; text = self.label; chip = 0
+        if g == 'thumb':
+            while self.label_font.measure(text) > w-30*z and len(text) > 1: text = text.rstrip('.')[:-1]+'...' if text.endswith('...') else text[:-1]+'...'
+            chip = self.label_font.measure(text)+16*z
         def f(i, d):
-            W, H = w*S, h*S
-            if g == 'primary': d.rounded_rectangle((0, 0, W-1, H-1), r, fill=PANEL if self.disabled else '#ffffff' if self.hover else TEXT)
-            elif g == 'tab':
-                if selected: d.rectangle((0, H-2*k, W, H), fill=TEXT)
-            elif g == 'color':
-                d.ellipse((k, 3*k, 29*k, 31*k), fill=LINE); d.ellipse((2*k, 4*k, 28*k, 30*k), fill=PANEL); d.ellipse((4*k, 6*k, 26*k, 28*k), fill=LINE if self.disabled else self.swatch)
+            W, H = w*S, h*S; full = (0, 0, W-1, H-1)
+            if g == 'primary': d.rounded_rectangle(full, r, fill=LINE if self.disabled else '#ffffff' if hover else TEXT)
+            elif g == 'section': d.line((0, 0, W, 0), fill=LINE, width=round(k)); icon(d, 'minus' if selected else 'plus', W-15*k, H/2-7.5*k, .8*k, c)
+            elif g == 'color': d.ellipse((k, 3*k, 29*k, 31*k), fill=DIM); d.ellipse((2.4*k, 4.4*k, 27.6*k, 29.6*k), fill=self['bg']); d.ellipse((4*k, 6*k, 26*k, 28*k), fill=LINE if self.disabled else self.swatch)
             elif g == 'thumb':
-                m = Image.new('L', i.size, 0); ImageDraw.Draw(m).rounded_rectangle((0, 0, W-1, H-1), r, fill=255 if selected or self.hover else 200); v = Image.new('RGB', i.size, PANEL)
-                if self.picture:
-                    v = self.picture.resize(i.size, Image.BILINEAR); o = Image.new('L', (1, H), 0); o.putdata([max(0, round(210*(y/H-.6)/.4)) for y in range(H)]); v.paste('black', (0, 0), o.resize(i.size))
-                i.paste(v, (0, 0), m)
-                if selected: d.rounded_rectangle((0, 0, W-1, H-1), r, outline='white', width=round(2*k))
-            elif selected or g == 'block' or self.hover and not self.disabled and g == 'flat': d.rounded_rectangle((0, 0, W-1, H-1), r, fill=RAISED)
-            if self.icon: icon(d, self.icon, W/2-9*k, 9*k, k, c)
+                e = 5*k if selected else 0; m = Image.new('L', i.size, 0); ImageDraw.Draw(m).rounded_rectangle((e, e, W-1-e, H-1-e), r-e/2, fill=255); v = Image.new('RGB', i.size, PANEL)
+                if self.picture: v = self.picture.resize(i.size, Image.BILINEAR)
+                ImageDraw.Draw(v).rounded_rectangle((-r, H-1-e-24*k, e+chip*S, H+r), 7*k, fill=TEXT if selected else PANEL); i.paste(v, (0, 0), m)
+                if selected or hover: d.rounded_rectangle(full, r+2*k, outline='white' if selected else GREY, width=round(2*k))
+            elif g == 'add':
+                n = 26      # dashes
+                m = Image.new('L', i.size, 0); ImageDraw.Draw(m).rounded_rectangle(full, r, outline=255, width=round(1.5*k)); q = Image.new('RGB', i.size, c); s = Image.new('L', i.size, 0); [ImageDraw.Draw(s).pieslice((-W, -W, 2*W, W+H), j*360/n, (j+.6)*360/n, fill=255) for j in range(n)]
+                i.paste(q, (0, 0), ImageChops.multiply(m, s)); icon(d, 'plus', W/2-9*k, 22*k, k, c)
+            elif g != 'link' and (selected or g == 'block' or hover): d.rounded_rectangle(full, r, fill=LINE if g == 'block' and hover else RAISED)
+            if self.icon: icon(d, self.icon, W/2-9*k*1.15, H/2-9*k*1.15 if g == 'icon' else 8*k, 1.15*k, c)
             self.focus_ring(d, w, h, r)
         self.im = smooth(w, h, self['bg'], f); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
-        x, y, a = {'tool': (w/2, h-14*self.z, 'center'), 'thumb': (w/2, h-14*self.z, 'center'), 'color': (38*self.z, h/2, 'w'), 'tab': (w/2, h/2-1, 'center')}.get(g, (w/2, h/2, 'center')); self.create_text(x, y, text=self.label, font=self.label_font, fill=c, anchor=a)
+        x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'link': (0, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
+        if g != 'icon': self.create_text(x, y, text=text, font=self.label_font, fill=c, anchor=a)
 
 class Slider(Base):
     """Label, value (100 = the moment's own setting) and slider; double-click = start value."""
@@ -88,4 +113,4 @@ class Slider(Base):
             y, x = 32*k, 8*k+t*(w*S-16*k); d.rounded_rectangle((0, y-1.5*k, w*S-1, y+1.5*k), 1.5*k, fill=LINE); d.rounded_rectangle((0, y-1.5*k, x, y+1.5*k), 1.5*k, fill=c)
             d.ellipse((x-10*k, y-10*k, x+10*k, y+10*k), fill=FOCUS if self.focus_get() == self else self['bg']); d.ellipse((x-7*k, y-7*k, x+7*k, y+7*k), fill=c)
         self.im = smooth(w, h, self['bg'], f); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
-        self.create_text(0, 9*self.z, text=self.label, font=('Segoe UI', 10), fill=c, anchor='w'); self.create_text(w, 9*self.z, text='%+d' % n if self.a < 0 and n else n, font=('Segoe UI', 10), fill=DIM if self.disabled else GREY, anchor='e')
+        self.create_text(0, 9*self.z, text=self.label, font=(FONT, 10), fill=c, anchor='w'); self.create_text(w, 9*self.z, text='%+d' % n if self.a < 0 and n else n, font=(MEDIUM, 10), fill=DIM if self.disabled else GREY, anchor='e')
