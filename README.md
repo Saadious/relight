@@ -30,6 +30,7 @@ Good to know:
 
 - Double-click a slider to put it back to its start value.
 - The app is not signed, so Windows may show a warning. Only continue if you got the file from someone you trust.
+- Relight looks for a new version on GitHub when it starts, and installs it if you ask. You can turn this off in **Settings**. Nothing about you or your photos is sent.
 - To uninstall, delete `Relight.exe` and the folder `%LOCALAPPDATA%\Relight`.
 
 **Requirements:** 64-bit Windows 10 or 11. Opening a photo takes about 5 seconds on an RTX 4070. If the graphics card cannot be used, Relight switches to the processor, which takes about 30 seconds.
@@ -42,6 +43,7 @@ Good to know:
 | `app/widgets.py` | Buttons, sliders and icons |
 | `app/engine.py` | Relighting: moments, shadows, colors |
 | `app/depth.py` | Depth estimation |
+| `app/update.py` | Settings and updates |
 | `tools/` | Builds the `.exe` and draws the logo |
 | `tests/` | Tests and their sample photo |
 

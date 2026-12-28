@@ -1,9 +1,9 @@
 # Relight window: python window.py
-import os, ctypes, traceback, tkinter as tk, cv2, numpy as np
-from concurrent.futures import ThreadPoolExecutor
+import os, ctypes, threading, traceback, tkinter as tk, cv2, numpy as np
+from concurrent.futures import Future, ThreadPoolExecutor
 from tkinter import colorchooser, filedialog, messagebox
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageTk
-import engine
+import engine, update
 from depth import depth_map, find_faces
 from widgets import Button, Slider, BACK, PANEL, LINE, DIM, GREY, TEXT
 NAMES = {'dawn': 'Dawn', 'midday': 'Midday', 'golden_hour': 'Golden hour', 'sunset': 'Sunset', 'blue_hour': 'Blue hour', 'night': 'Night'}
@@ -45,6 +45,8 @@ def accept_drops(root, action):
         root.after(100, poll)
     root.update_idletasks(); h = int(root.wm_frame(), 16); root.drop_proc = T(message); old = u.SetWindowLongPtrW(h, -4, root.drop_proc); s.DragAcceptFiles(h, 1); poll()
 
+def dark_title_bar(w): w.update_idletasks(); ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(w.wm_frame(), 16)), 20, ctypes.byref(ctypes.c_int(1)), 4)
+
 def thumbnails(im, depth, threshold, faces):
     """The six moments as small images framed on the faces."""
     s = engine.Scene(*engine.shrink(im, depth, 220), threshold, faces); face = np.mean(s.faces, 0); H, W = s.h.shape; w = min(W, round(H*1.04)); h = min(H, round(w/1.04)); x, y = (int(min(max(c*T-t/2, 0), T-t)) for c, T, t in ((face[0], W, w), (face[1], H, h)))
@@ -55,13 +57,14 @@ class App:
         self.r = root; self.pool = ThreadPoolExecutor(1); self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
         self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
         self.z = z = root.winfo_fpixels('1i')/96; e = lambda v: round(v*z); q = lambda s, *f: dict(bg=s['bg'], fg=f[0] if f else TEXT, font=('Segoe UI', 10))
-        root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title('Relight'); root.geometry(f'{min(e(1200), root.winfo_screenwidth()-40)}x{min(e(780), root.winfo_screenheight()-100)}'); root.minsize(e(1000), e(600)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
+        root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1200), root.winfo_screenwidth()-40)}x{min(e(780), root.winfo_screenheight()-100)}'); root.minsize(e(1000), e(600)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
         self.moment, self.tool, self.tab, self.show_original = tk.StringVar(value='golden_hour'), tk.StringVar(value='light'), tk.StringVar(value='Light'), tk.BooleanVar()
         self.val = {n: tk.DoubleVar(value=v) for l in SLIDERS.values() for _, n, _, _, v in l}; self.cmd = []; self.tints = {}
         root.columnconfigure(0, weight=1); root.rowconfigure(1, weight=1)
         top = tk.Frame(root, bg=PANEL, padx=e(14), pady=e(9)); top.grid(row=0, column=0, columnspan=2, sticky='ew')
         self.track(Button(top, 'Save', self.save, 'primary')).pack(side='right', padx=(e(6), 0)); self.track(Button(top, 'Contact sheet', self.save_contact_sheet)).pack(side='right')
         self.open_button = Button(top, 'Open', self.open_dialog); self.open_button.pack(side='right'); self.track(Button(top, 'Before / After', self.draw, var=self.show_original)).pack(side='right')
+        Button(top, 'Settings', self.open_settings).pack(side='right'); self.update_button = Button(top, 'Update available', self.open_settings, 'block'); self.panel = None; self.found = None; self.progress = 0; self.settings = update.load_settings(); self.update_text = tk.StringVar(value='')
         self.file_name, self.status = tk.StringVar(), tk.StringVar(value='Open a character photo, or drop one here.')
         tk.Label(top, text='Relight', **{**q(top), 'font': ('Segoe UI Semibold', 10)}).pack(side='left', padx=(0, e(12))); tk.Label(top, textvariable=self.file_name, **q(top)).pack(side='left'); tk.Label(top, textvariable=self.status, anchor='w', **q(top, GREY)).pack(side='left', fill='x', expand=True, padx=(e(8), 0))
         p = tk.Frame(root, bg=PANEL, padx=e(20), pady=e(16), width=e(288)); p.grid(row=1, column=1, rowspan=2, sticky='ns'); p.pack_propagate(False)
@@ -85,7 +88,8 @@ class App:
         for t, d in dict(Left=(-.03, 0), Right=(.03, 0), Up=(0, -.03), Down=(0, .03)).items(): c.bind(f'<{t}>', lambda e, d=d: self.on_arrow(*d))
         root.bind('<Control-o>', lambda e: self.busy or self.open_dialog()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: self.ready() and self.undo())
         self.refresh_state(); self.dropped = None; accept_drops(root, self.on_drop)
-        ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(root.wm_frame(), 16)), 20, ctypes.byref(ctypes.c_int(1)), 4)      # dark title bar
+        dark_title_bar(root)
+        if self.settings['check_updates']: self.check_updates(quiet=True)
 
     # --- construction
     def track(self, w): self.cmd.append(w); return w
@@ -127,6 +131,46 @@ class App:
     def scene_setup(self): return self.val['threshold'].get(), self.faces, self.eyes      # no face: the engine guesses one
     def render_options(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
 
+    # --- settings and updates
+    def in_background(self, f, done):
+        """Its own thread: a slow connection must not hold the renders, nor the window when it closes."""
+        t = Future()
+        def run():
+            try: t.set_result(f())
+            except Exception as e: t.set_exception(e)
+        threading.Thread(target=run, daemon=True).start(); self.wait_for(t, done)
+    def open_settings(self):
+        if self.panel and self.panel.winfo_exists(): self.panel.lift(); return
+        e = lambda v: round(v*self.z); self.panel = w = tk.Toplevel(self.r, bg=PANEL, padx=e(24), pady=e(20)); w.title('Settings'); w.transient(self.r); w.resizable(False, False); w.bind('<Escape>', lambda ev: w.destroy())
+        w.geometry(f'+{self.r.winfo_rootx()+self.r.winfo_width()//2-e(190)}+{self.r.winfo_rooty()+e(120)}'); q = dict(bg=PANEL, fg=TEXT, font=('Segoe UI', 10), anchor='w'); tk.Label(w, text=f'{update.NAME} {update.VERSION}', **{**q, 'font': ('Segoe UI Semibold', 11)}).pack(fill='x')
+        v = tk.BooleanVar(w, self.settings['check_updates'])
+        def change(): self.settings['check_updates'] = v.get(); update.save_settings(self.settings)
+        w.choice = tk.Checkbutton(w, text='Check for updates at startup', variable=v, command=change, selectcolor=BACK, activebackground=PANEL, activeforeground=TEXT, highlightthickness=1, highlightbackground=PANEL, bd=0, **q); w.choice.variable = v; w.choice.pack(fill='x', pady=(e(12), e(12)))
+        self.update_action = Button(w, 'Download and install' if self.found else 'Check now', self.act_on_update, 'block'); self.update_action.pack(fill='x'); tk.Label(w, textvariable=self.update_text, wraplength=e(330), justify='left', height=2, width=46, **{**q, 'fg': GREY, 'anchor': 'nw'}).pack(fill='x', pady=(e(10), 0)); self.show_update(); dark_title_bar(w)
+    def show_update(self, text=None, working=False):
+        """Bring the button and the text in line with what is known."""
+        if text is not None: self.update_text.set(text); self.updating = working
+        if self.panel and self.panel.winfo_exists(): b = self.update_action; b.label = 'Download and install' if self.found else 'Check now'; b.state(['disabled'] if getattr(self, 'updating', False) else [])
+    def act_on_update(self): self.install_update() if self.found else self.check_updates()
+    def check_updates(self, quiet=False):
+        self.show_update('Checking...', True)
+        def done(t):
+            if t.exception(): traceback.print_exception(t.exception()); return self.show_update('' if quiet else 'Could not check for updates. Is this PC online?')
+            u = t.result()
+            if u is None: return self.show_update('' if quiet else 'You have the latest version.')
+            if not update.EXE: return self.show_update(f"Version {u['version']} is available on GitHub.")      # started from the source code: nothing to replace
+            self.found = u; self.show_update(f"Version {u['version']} is available ({u['size']//10**6} MB)."); self.update_button.pack(side='right', padx=(0, round(6*self.z)))
+        self.in_background(update.find_update, done)
+    def install_update(self):
+        u = self.found; self.progress = 0; self.show_update('Downloading...', True)
+        def tick():
+            if self.updating: self.update_text.set(f'Downloading... {100*self.progress:.0f} %'); self.r.after(200, tick)
+        def done(t):
+            if t.exception(): traceback.print_exception(t.exception()); return self.show_update(f'The update failed, nothing was changed: {t.exception()}')
+            self.found = None; self.update_button.pack_forget(); self.show_update(f"Version {u['version']} is installed. It will be used at the next start.", True)
+            if messagebox.askyesno('Relight', f"Version {u['version']} is installed. Restart now?\n\nUnsaved changes will be lost.", parent=self.r): update.restart(); self.r.destroy()
+        self.in_background(lambda: update.install(u, lambda v: setattr(self, 'progress', v)), done); tick()
+
     # --- files
     def open_dialog(self):
         c = filedialog.askopenfilename(parent=self.r, title='Open a photo', filetypes=[('Photos', '*.webp *.png *.jpg *.jpeg *.bmp')])
@@ -140,7 +184,7 @@ class App:
             q = find_faces(im); v = tuple(c for c, _ in q); s = engine.guess_threshold(d, v); return im, d, s, engine.guess_face(d, s), v, sum((o for _, o in q), ()), thumbnails(im, d, s, v)
         def done(q):
             self.im, self.depth, s, self.guess, self.faces, self.eyes, thumbs = q; self.clean = self.im; self.path_in = os.path.abspath(path_in); self.version += 1; self.history = []; self.lum = self.rendered = None
-            self.val['threshold'].set(s); self.show_original.set(False); n = os.path.basename(path_in); self.r.title(f'Relight - {n}'); self.file_name.set(n if len(n) < 31 else n[:14]+'...'+n[-14:]); self.request_render()
+            self.val['threshold'].set(s); self.show_original.set(False); n = os.path.basename(path_in); self.r.title(f'{update.NAME} - {n}'); self.file_name.set(n if len(n) < 31 else n[:14]+'...'+n[-14:]); self.request_render()
             for m, i in thumbs.items(): self.film[m].picture = i; self.film[m].draw()
         self.run_long('Computing depth, a few seconds (about 30 without a graphics card)...', f, done)
     def ask_name(self, suffix):
@@ -245,5 +289,5 @@ class App:
 if __name__ == '__main__':
     try: ctypes.windll.shcore.SetProcessDpiAwareness(1)      # sharp text on scaled displays
     except (AttributeError, OSError): pass
-    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Relight')      # our logo in the taskbar instead of the Python one
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(update.NAME)      # our logo in the taskbar instead of the Python one
     r = tk.Tk(); App(r); r.mainloop()

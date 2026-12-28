@@ -7,33 +7,33 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
-[assembly: AssemblyTitle("Relight")]
-[assembly: AssemblyProduct("Relight")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyTitle("@NAME@")]
+[assembly: AssemblyProduct("@NAME@")]
+[assembly: AssemblyVersion("@NUMBER@.0")]
 static class Launcher {
-    const string Version = "@VERSION@";
+    const string Version = "@VERSION@", Name = "@NAME@";
     [STAThread] static void Main() {
         Application.EnableVisualStyles();
-        string root = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Path.GetTempPath(), "Relight"), here = Path.Combine(root, Version);
+        string root = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ?? Path.GetTempPath(), Name), here = Path.Combine(root, Version);
         bool first; Process started = null;
-        using (new Mutex(true, "Relight-" + Version, out first)) {
+        using (new Mutex(true, Name + "-" + Version, out first)) {
             if (!first) return;      // double-clicked again while unpacking
             try {
                 if (!Directory.Exists(here)) Unpack(root, here);
                 var p = new ProcessStartInfo(Path.Combine(here, @"python\pythonw.exe"), "\"" + Path.Combine(here, @"app\window.py") + "\"");
-                p.UseShellExecute = false; started = Process.Start(p);
-            } catch (Exception e) { MessageBox.Show("Relight could not start.\n\n" + e.Message, "Relight", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                p.UseShellExecute = false; p.EnvironmentVariables["RELIGHT_EXE"] = Application.ExecutablePath; p.EnvironmentVariables["RELIGHT_NAME"] = Name; started = Process.Start(p);
+            } catch (Exception e) { MessageBox.Show(Name + " could not start.\n\n" + e.Message, Name, MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
         if (started == null || !started.WaitForExit(10000) || started.ExitCode == 0) return;
         // stopped at once: start again and read the error, to be able to show it
         var q = new ProcessStartInfo(Path.Combine(here, @"python\python.exe"), started.StartInfo.Arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-        using (var d = Process.Start(q)) { string s = d.StandardError.ReadToEnd(); if (s != "") MessageBox.Show("Relight stopped. Please send a screenshot of this message.\n\n" + (s.Length > 1500 ? s.Substring(s.Length - 1500) : s), "Relight", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        using (var d = Process.Start(q)) { string s = d.StandardError.ReadToEnd(); if (s != "") MessageBox.Show("Relight stopped. Please send a screenshot of this message.\n\n" + (s.Length > 1500 ? s.Substring(s.Length - 1500) : s), Name, MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
     static void Unpack(string root, string here) {
         Exception error = null; string tmp = here + ".tmp";
-        using (var f = new Form { Text = "Relight", ClientSize = new Size(380, 96), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterScreen, MaximizeBox = false, MinimizeBox = false, ControlBox = false, BackColor = Color.FromArgb(34, 34, 36), ForeColor = Color.FromArgb(242, 242, 242), Font = new Font("Segoe UI", 10), Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) }) {
+        using (var f = new Form { Text = Name, ClientSize = new Size(380, 96), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterScreen, MaximizeBox = false, MinimizeBox = false, ControlBox = false, BackColor = Color.FromArgb(34, 34, 36), ForeColor = Color.FromArgb(242, 242, 242), Font = new Font("Segoe UI", 10), Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) }) {
             var bar = new ProgressBar { Bounds = new Rectangle(20, 54, 340, 14), Maximum = 1000 };
-            f.Controls.Add(new Label { Text = "Preparing Relight, first start only...", Bounds = new Rectangle(18, 18, 350, 26) }); f.Controls.Add(bar);
+            f.Controls.Add(new Label { Text = "Preparing " + Name + ", first start only...", Bounds = new Rectangle(18, 18, 350, 26) }); f.Controls.Add(bar);
             f.Shown += delegate {
                 new Thread(delegate() {
                     try {

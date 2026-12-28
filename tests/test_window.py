@@ -3,6 +3,7 @@ import os, sys, tempfile, time, ctypes, types, tkinter as tk, numpy as np, cv2
 from ctypes import wintypes as wt
 from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', 'app')); import window
+up = window.update; up.SETTINGS = os.path.join(tempfile.mkdtemp(prefix='relight_'), 'settings.json'); checks = []; up.find_update = lambda: checks.append(1)      # neither the real settings nor the internet
 out = tempfile.mkdtemp(prefix='relight_'); real = 'depth' in sys.argv; src = os.path.join(HERE, 'sample.webp'); original = open(src, 'rb').read(); print('screenshots in', out)
 r = tk.Tk(); r.overrideredirect(True); a = window.App(r); r.attributes('-alpha', 0); r.geometry('1200x780+0+0'); r.lower(); errors = []; a.show_error = lambda e: errors.append(repr(e)); r.report_callback_exception = lambda t, e, tb: errors.append(repr(e))
 def settle(s=50):
@@ -10,7 +11,7 @@ def settle(s=50):
     while a.busy or a.rendering or a.dirty and a.im is not None:
         assert time.time()-t < s, 'too long'; r.update(); time.sleep(.01)
     r.update(); assert not errors, errors
-def picture(name):
+def picture(name, r=r):
     r.update(); u, g = ctypes.windll.user32, ctypes.windll.gdi32; w, h = r.winfo_width(), r.winfo_height()
     for f in (u.GetDC, g.CreateCompatibleDC, g.CreateCompatibleBitmap, g.SelectObject): f.restype = ctypes.c_void_p
     hw = wt.HWND(int(r.wm_frame(), 16)); dc = ctypes.c_void_p(u.GetDC(hw)); m = ctypes.c_void_p(g.CreateCompatibleDC(dc)); b = ctypes.c_void_p(g.CreateCompatibleBitmap(dc, w, h)); g.SelectObject(m, b); u.PrintWindow(hw, m, 2)
@@ -37,6 +38,15 @@ changes(lambda: (c.grab(E(x=c.winfo_width()-8, y=32)), c.drag(E(x=9999, y=32))),
 c.grab(E(x=8, y=5)); assert a.val['exposure'].get() == 1, 'clicking the label must change nothing'
 changes(lambda: c.set_value(0), 'slider at 0'); changes(lambda: a.film['midday'].trigger(), 'thumb'); assert a.moment.get() == 'midday'; a.film['night'].trigger(); settle()
 c.state(['disabled']); c.set_value(1); assert a.val['exposure'].get() == 0; c.state([]); a.tab.set('Light'); a.pick_tab()
+def until(f):
+    t = time.time()
+    while not f(): assert time.time()-t < 10 and not errors, errors; r.update(); time.sleep(.01)
+until(lambda: checks and not a.updating); assert not a.update_text.get() and not a.update_button.winfo_ismapped()
+a.open_settings(); a.panel.attributes('-alpha', 0); r.update(); a.panel.choice.invoke(); assert up.load_settings() == {'check_updates': False}; a.update_action.trigger(); until(lambda: 'latest' in a.update_text.get())
+up.EXE = 'x'; up.find_update = lambda: dict(version='9.9.9', size=180*10**6); a.update_action.trigger(); until(lambda: a.found); r.update(); assert a.update_button.winfo_ismapped() and a.update_action.label == 'Download and install'; picture('6_update'); picture('6_settings', a.panel)
+def broken(u, p): raise OSError('simulated')
+up.install = broken; a.update_action.trigger(); until(lambda: 'nothing was changed' in a.update_text.get()); assert a.found, 'it must be possible to try again'
+asked = []; window.messagebox.askyesno = lambda *x, **k: asked.append(x); up.install = lambda u, p: p(1); a.update_action.trigger(); until(lambda: asked); assert not a.found and not a.update_button.winfo_ismapped() and a.update_action.disabled; a.panel.destroy(); up.EXE = None
 def tool(o): a.tool.set(o); a.pick_tool()
 tool('face'); picture('3_face'); vv = a.faces, a.eyes; assert len(a.faces) == 1 and len(a.eyes) == 2; changes(lambda: gesture((.38, .27), (.6, .4), (.78, .52)), 'face'); assert len(a.faces) == 1 and a.faces != vv[0], 'a box on a face must replace it'
 gesture((.5, .5)); assert len(a.history) == 1, 'a plain click must change nothing'
