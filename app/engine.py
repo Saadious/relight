@@ -45,6 +45,18 @@ def guess_face(depth, threshold):
     cx = float(np.nonzero(s[head])[1].mean())
     return cx/W, min(.95, (top+.90*l)/H), .38*l/W, .43*l/H
 
+def find_ground(pr, threshold):
+    """Depth of the ground plane at every pixel, or None: the ground under a character is not part of it. pr: depth, 0 to 1."""
+    H, W = pr.shape; h, w = 120, max(8, round(120*W/H)); q = cv2.resize(pr, (w, h), interpolation=cv2.INTER_NEAREST); y, x = np.mgrid[0:h, 0:w]; y, x = (y.ravel()+.5)/h, (x.ravel()+.5)/w
+    P = np.stack([x, y, np.ones_like(x)], 1).astype(np.float32); z = q.ravel(); low = np.nonzero(y > .5)[0]; g = np.random.default_rng(5).choice(low, (600, 3))
+    A = P[g]; ok = np.abs(np.linalg.det(A)) > .005; c = np.linalg.solve(A[ok], z[g[ok]][..., None])[..., 0]; c = c[(c[:, 1] > .15) & (np.abs(c[:, 0]) < c[:, 1])]      # nearer towards the bottom
+    if not len(c): return None
+    best = c[np.argmax((np.abs(P[low]@c.T-z[low, None]) < .012).sum(0))]
+    for _ in range(3): near = (np.abs(P@best-z) < .015) & (y > .3); best = np.linalg.lstsq(P[near], z[near], rcond=None)[0] if near.sum() > 9 else best
+    # it must be large and go on behind the character: a chest or a coat stops at the outline
+    if near.mean() < .06 or (z[near] < threshold).mean() < .05: return None
+    Y, X = np.mgrid[0:H, 0:W].astype(np.float32); return best[0]*(X+.5)/W+best[1]*(Y+.5)/H+best[2]
+
 def guess_eyes(face):
     cx, cy, rx, ry = face; return tuple((cx+i*.5*rx, cy-.47*ry) for i in (-1, 1))
 
@@ -72,7 +84,9 @@ class Scene:
         self.faces = faces = faces or [guess_face(depth, threshold)]; eyes = eyes or [p for q in faces for p in guess_eyes(q)]
         Y, X = np.mgrid[0:H, 0:W].astype(np.float32); self.X, self.Y = X/W, Y/H; L = f.mean(2)
         gau = lambda x, y, a, b, p: np.exp(-(((self.X-x)/a)**2+((self.Y-y)/b)**2)**p)
-        self.a = a = blur(st(pr, threshold-.05, threshold+.05), .8*e); self.far = st(threshold-pr, 0, .15)
+        near = st(pr, threshold-.05, threshold+.05); ground = find_ground(pr, threshold); edge = max(.8*e, .8)      # below .8 px the outline looks like stairs
+        self.a = a = blur(near if ground is None else near*st(pr-ground, .008, .03), edge); self.outline = np.clip(blur(near, edge)-blur(near, 9*e), 0, 1)      # without the ground: no glow where the feet meet it
+        self.far = st(threshold-pr, 0, .15)
         v = np.zeros_like(pr)
         for q in faces: inside = gau(*q, 1) > .5; pv = float(np.median(pr[inside])) if inside.any() else .6; v = np.maximum(v, gau(*q, 3)*st(pr, pv-.17, pv-.10))
         self.v = v
@@ -115,7 +129,7 @@ class Scene:
         for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
             hv = np.clip(n@unit(*(d+np.array([0, 0, 1]))), 0, 1)
             r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
-        rim = np.clip(a-blur(a, 9*e), 0, 1)*a*nk*vk*(1-.5*v)
+        rim = self.outline*a*nk*vk*(1-.5*v)
         r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
         qb, cb = p['haze']; b = qb*(.35+.65*glow)*(1-.72*a)+.6*haze*self.far*(1-a)
         r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))
