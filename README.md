@@ -4,7 +4,7 @@
 
 ![The Relight window](docs/screenshot.png)
 
-Relight is a Windows app for GTA V / FiveM character screenshots. It estimates how far every pixel is from the camera, then uses that depth to light the character again: the light really falls on the face, clothes and folds, and casts shadows.
+Relight is a Windows app for GTA V character screenshots. It estimates how far every pixel is from the camera, then uses that depth to light the character again: the light really falls on the face, clothes and folds, and casts shadows.
 
 It runs entirely on your PC. Photos are never uploaded, and the original file is never overwritten.
 
@@ -28,42 +28,11 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 
 Good to know:
 
-- Close FiveM before opening a photo: both use the graphics card.
 - Double-click a slider to put it back to its start value.
 - The app is not signed, so Windows may show a warning. Only continue if you got the file from someone you trust.
 - To uninstall, delete `Relight.exe` and the folder `%LOCALAPPDATA%\Relight`.
 
 **Requirements:** 64-bit Windows 10 or 11. Opening a photo takes about 5 seconds on an RTX 4070. If the graphics card cannot be used, Relight switches to the processor, which takes about 30 seconds.
-
-## Run from source
-
-Needs Python 3.10 (64-bit). In PowerShell, from the project folder:
-
-```powershell
-py -3.10 -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-mkdir app\model
-curl.exe -L -o app\model\model.onnx https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model.onnx
-.\Relight.bat
-```
-
-The depth model (99 MB) is not stored in this repository. Its SHA-256 is `afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c`.
-
-## Build Relight.exe
-
-```powershell
-.venv\Scripts\python tools\build.py
-```
-
-This writes `dist\Relight.exe` (about 180 MB), a single file with Python, the libraries and the model inside. It uses the C# compiler that ships with Windows.
-
-## Tests
-
-```powershell
-.venv\Scripts\python tests\test_engine.py
-.venv\Scripts\python tests\test_window.py
-.venv\Scripts\python tests\test_depth.py
-```
 
 ## Project layout
 
@@ -84,4 +53,4 @@ This writes `dist\Relight.exe` (about 180 MB), a single file with Python, the li
 
 ## Credits
 
-Depth model: [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small), Apache License 2.0. Built with NumPy, OpenCV, Pillow and ONNX Runtime.
+Built with NumPy, OpenCV, Pillow and ONNX Runtime.
