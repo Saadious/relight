@@ -11,7 +11,8 @@ TOOLS = {'light': ('Light', 'Drag the light across the photo.'), 'face': ('Face'
           'eyes': ('Eyes', 'Drag each red dot onto an eye.'), 'eraser': ('Eraser', 'Paint over the text to remove, then release.')}
 SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / Front', 'front', .3, 3, 1), ('Shadow softness', 'softness', .3, 3, 1), ('Shadow darkness', 'darkness', 0, 1.6, 1), ('Fill strength', 'fill_light', 0, 2, 1)),
             'Background': (('Brightness', 'backdrop', 0, 2, 1), ('Blur', 'blur_amount', 0, 1, 0), ('Haze', 'haze', 0, 1, 0)),
-            'Image': (('Exposure', 'exposure', -1, 1, 0), ('Cool / Warm', 'warmth', -1, 1, 0), ('Saturation', 'saturation', 0, 2, 1), ('Contrast', 'contrast', 0, 3, 1)),
+            'Image': (('Exposure', 'exposure', -1, 1, 0), ('Cool / Warm', 'warmth', -1, 1, 0), ('Saturation', 'saturation', 0, 2, 1)),
+            'Effects': (('Contrast', 'contrast', 0, 3, 0), ('Grain', 'grain', 0, 3, 0), ('Vignette', 'vignette', 0, 2, 0), ('Glow', 'glow', 0, 3, 0), ('Faded blacks', 'fade', 0, 3, 0)),
             'Fix': (('Background separation', 'threshold', .05, .95, .35),)}      # label, setting, minimum, maximum, start value
 
 def read_image(path_in):
@@ -70,7 +71,7 @@ class App:
         p = tk.Frame(root, bg=PANEL, padx=e(20), pady=e(16), width=e(288)); p.grid(row=1, column=1, rowspan=2, sticky='ns'); p.pack_propagate(False)
         g = tk.Frame(p, bg=BACK, padx=e(3), pady=e(3)); g.pack(fill='x'); g.columnconfigure((0, 1, 2, 3), weight=1, uniform='x')
         for i, (k, v) in enumerate(TOOLS.items()): self.track(Button(g, v[0], self.pick_tool, 'tool', self.tool, k, k)).grid(row=0, column=i, sticky='ew')
-        g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(e(16), 0)); g.columnconfigure((0, 1, 2), weight=1); self.pages = {}; self.swatches = {}
+        g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(e(16), 0)); g.columnconfigure((0, 1, 2, 3), weight=1); self.pages = {}; self.swatches = {}
         for i, n in enumerate(SLIDERS): Button(g, n, self.pick_tab, 'tab', self.tab, n).grid(row=0, column=i, sticky='w')
         tk.Frame(p, bg=LINE, height=1).pack(fill='x', pady=(0, e(16))); self.page = tk.Frame(p, bg=PANEL); self.page.pack(fill='x')
         for name, l in SLIDERS.items():

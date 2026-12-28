@@ -28,7 +28,7 @@ for n in window.NAMES:
     if n != 'golden_hour': changes(lambda: (a.moment.set(n), a.pick_moment()), n)
 changes(lambda: gesture((.9, .3), (.2, .2), (.1, .15)), 'light'); picture('2_light')
 a.moment.set('night'); a.pick_moment(); settle(); ref = a.rendered.copy()
-for n, v in dict(strength=1.5, front=2.5, softness=2, darkness=1.6, fill_light=.3, backdrop=1.6, blur_amount=.6, haze=.4, exposure=.5, warmth=-.7, saturation=1.6, contrast=2).items(): changes(adjust(n, v), n)
+for n, v in dict(strength=1.5, front=2.5, softness=2, darkness=1.6, fill_light=.3, backdrop=1.6, blur_amount=.6, haze=.4, exposure=.5, warmth=-.7, saturation=1.6, contrast=2, grain=3, vignette=2, glow=3, fade=2).items(): changes(adjust(n, v), n)
 for n, c in dict(key=(255, 40, 200), sky=(0, 200, 120)).items(): window.colorchooser.askcolor = lambda *x, c=c, **k: (c, ''); changes(lambda: a.pick_color(n), 'color '+n); assert a.color(n) == c or n == 'sky'
 picture('3_colors'); window.colorchooser.askcolor = lambda *x, **k: (None, None); a.pick_color('key'); assert a.tints['key'] == (255, 40, 200), 'cancel must keep the color'
 a.reset(); settle(); assert (a.rendered == ref).all(), 'reset must give the moment back'; changes(adjust('threshold', .3), 'threshold')

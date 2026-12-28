@@ -117,9 +117,10 @@ class Scene:
             o = np.maximum(o, np.clip((v-g-t*mz-soft*.15)/(soft*(.4+t/reach)), 0, 1)*(1-.55*t/reach))
         return cv2.resize(blur(o, 2.2*self.e), (W, H), interpolation=cv2.INTER_LINEAR)
 
-    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=1):
+    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0):
         """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
-        front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none."""
+        front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none.
+        contrast, grain, vignette, glow (around bright areas) and fade (of the blacks): effects on top of the light, 0 = none, 1 = the moment's setting."""
         e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; fk = fk*strength; fs = fs*fill_light; k, s = unit(dk[0], dk[1], dk[2]*front), unit(*ds); f = self.f
         if blur_amount:
             w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
@@ -128,8 +129,8 @@ class Scene:
         nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
         lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
         g = p['face_keep']*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*g
-        cx, cy = p['center']; glow = np.exp(-((self.X-cx)/.62)**2-((self.Y-cy)/.50)**2)
-        background = bvr(*p['background'][0])*(1-glow[..., None])+bvr(*p['background'][1])*glow[..., None]; background = background*backdrop
+        cx, cy = p['center']; near = np.exp(-((self.X-cx)/.62)**2-((self.Y-cy)/.50)**2)
+        background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]; background = background*backdrop
         r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
         r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
         for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
@@ -137,12 +138,12 @@ class Scene:
             r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
         rim = self.outline*a*nk*vk*(1-.5*v)
         r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
-        qb, cb = p['haze']; b = qb*(.35+.65*glow)*(1-.72*a)+.6*haze*self.far*(1-a)
+        qb, cb = p['haze']; b = haze*(qb*(.35+.65*near)*(1-.72*a)+.6*self.far*(1-a))
         r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))
-        r = screen(r, .30*blur(np.clip(r-.66, 0, 1), 16*e))
-        c = p['contrast']*contrast; r = r*(1-c)+r*r*(3-2*r)*c; r = bvr(.024, .027, .042)+r*.96
-        r *= (1-p['vignette']*st(np.hypot((self.X-.50)/.78, (self.Y-.42)/.80), .45, 1.15))[..., None]
+        r = screen(r, .30*glow*blur(np.clip(r-.66, 0, 1), 16*e)) if glow else r
+        c = p['contrast']*contrast; r = r*(1-c)+r*r*(3-2*r)*c; r = bvr(.024, .027, .042)*fade+r*(1-.04*fade)
+        r *= (1-min(1, p['vignette']*vignette)*st(np.hypot((self.X-.50)/.78, (self.Y-.42)/.80), .45, 1.15))[..., None]
         r = np.clip(r, 0, 1); r = 1-(1-r)**(2**exposure) if exposure > 0 else r*2**exposure
         r = r*bvr(1+.2*warmth, 1, 1-.2*warmth); q = r@bvr(.299, .587, .114); r = q[..., None]*(1-saturation)+r*saturation
-        q = r.mean(2); r += (self.grain*.011*(.45+1.8*q*(1-q)))[..., None]
+        q = r.mean(2); r += (self.grain*.011*grain*(.45+1.8*q*(1-q)))[..., None]
         return (np.clip(r, 0, 1)*255+.5).astype(np.uint8)

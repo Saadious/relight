@@ -11,11 +11,13 @@ for name, depth in dict(landscape=ball, flat=np.zeros_like(ball), full=np.full_l
         assert r.shape == im.shape and r.dtype == np.uint8 and np.isfinite(s.n).all() and r.std() > 1, name
 s = m.Scene(im, ball)
 for v in (0, 1):      # every setting at its minimum, then maximum, with pure colors and black
-    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3))}
+    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3), ('grain', 0, 3), ('vignette', 0, 2), ('glow', 0, 3), ('fade', 0, 3))}
     for p in m.M.values():
         for c in ((0, 0, 255), (0, 0, 0)):
             t = m.tint(p, c, c); assert np.isfinite(np.concatenate([t['key'][1], t['amb'], t['face_light'], *t['background']])).all()
             with np.errstate(all='raise', under='ignore'): s.render(t, **o)
+p = m.move_light({**m.M['midday'], 'amb': (1, 1, 1), 'key': (m.M['midday']['key'][0], (1, 1, 1), 0), 'sky': (m.M['midday']['sky'][0], (1, 1, 1), 0), 'background': ((1, 1, 1),)*2}, 0, 0)
+s = m.Scene(im, np.zeros_like(ball), None, [(-5, -5, .1, .1)]); d = np.abs(s.render(p).astype(int)-im)[im < 170]; assert d.max() <= 1, 'neutral light and no effect must give the photo itself, except eyes and highlights'
 two = (np.where((X-130)**2+(Y-150)**2 < 60**2, 22000, 3000)+np.where((X-400)**2+(Y-150)**2 < 80**2, 60000, 0)).clip(0, 65535).astype(np.uint16)      # a far and a near person
 faces = [(400/533, .5, .12, .2), (130/533, .5, .08, .15)]; t = m.guess_threshold(two, faces); s = m.Scene(im, two, t, faces)
 assert m.guess_threshold(two) > .33 > t+.05, 'the far person must not be background'; assert min(s.a[150, 130], s.v[150, 130], s.v[150, 400]) > .9 and s.a[20, 270] < .1
