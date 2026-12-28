@@ -31,8 +31,11 @@ for n in window.NAMES:
 changes(lambda: gesture((.9, .3), (.2, .2), (.1, .15)), 'light'); picture('2_light')
 a.moment.set('night'); a.pick_moment(); settle(); ref = a.rendered.copy()
 for n, v in dict(strength=1.5, front=2.5, softness=2, darkness=1.6, fill_light=.3, backdrop=1.6, blur_amount=.6, haze=.4, exposure=.5, warmth=-.7, saturation=1.6, contrast=2, grain=3, vignette=2, glow=3, fade=2).items(): changes(adjust(n, v), n)
-for n, c in dict(key=(255, 40, 200), sky=(0, 200, 120)).items(): window.colorchooser.askcolor = lambda *x, c=c, **k: (c, ''); changes(lambda: a.pick_color(n), 'color '+n); assert a.color(n) == c or n == 'sky'
-picture('3_colors'); window.colorchooser.askcolor = lambda *x, **k: (None, None); a.pick_color('key'); assert a.tints['key'] == (255, 40, 200), 'cancel must keep the color'
+for n, c in dict(key=(255, 40, 200), sky=(0, 200, 120)).items(): a.swatches[n].trigger(); r.update(); assert a.picker.winfo_ismapped() and not a.sliders.winfo_ismapped() and a.wheel.winfo_height() > 100; changes(lambda: a.set_color(c), 'color '+n); assert a.color(n) == c and a.code.get() == '#%02x%02x%02x' % c or n == 'sky'
+picture('3_colors'); w = a.wheel; z = w.winfo_width(); click = lambda x, y: w.pick(types.SimpleNamespace(x=x, y=y))
+changes(lambda: click(z-1, z/2), 'wheel'); assert a.tints['sky'] == (255, 0, 0) == a.color('sky'); click(z/2, z/2); assert min(a.tints['sky']) >= 252, 'the center is white'; click(z/2, 0); assert a.tints['sky'][1] == 255 and a.tints['sky'][2] == 0, 'yellow-green at the top'
+a.code.set('zzz'); a.type_color(); assert a.code.get().startswith('#') and len(a.code.get()) == 7; a.code.set('00ffff'); a.type_color(); assert a.tints['sky'] == (0, 255, 255)
+a.set_color(None); assert 'sky' not in a.tints and a.tints['key'] == (255, 40, 200), 'only this light goes back to its color'; a.swatches['sky'].trigger(); r.update(); assert not a.picker.winfo_ismapped() and a.sliders.winfo_ismapped(), 'a second click closes the wheel'
 a.reset(); settle(); assert (a.rendered == ref).all(), 'reset must give the moment back'; changes(adjust('threshold', .3), 'threshold')
 for n in window.SLIDERS: a.tab.set(n); a.pick_tab(); picture('tab_'+n)
 E = types.SimpleNamespace; c = next(w for w in a.pages['Image'].winfo_children() if w.label == 'Exposure'); a.tab.set('Image'); a.pick_tab(); r.update(); assert not c.focus_get() == c

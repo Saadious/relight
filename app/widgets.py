@@ -1,5 +1,5 @@
 # Buttons, sliders and icons, drawn large and scaled down: tkinter alone has no smooth rounded corners
-import ctypes, functools, glob, os, tkinter as tk, numpy as np
+import colorsys, ctypes, functools, glob, os, tkinter as tk, numpy as np
 from tkinter import font as tkfont
 from PIL import Image, ImageChops, ImageDraw, ImageTk
 BACK, SIDE, PANEL, RAISED, LINE, DIM, GREY, TEXT, FOCUS = '#3b3b3b', '#333333', '#2c2c2c', '#4d4d4d', '#5a5a5a', '#858585', '#bcbcbc', '#f3f3f3', '#6aa7ff'      # neutral greys: they do not tint the photo
@@ -52,10 +52,10 @@ class Base(tk.Canvas):
         if self.focus_get() == self: d.rounded_rectangle((0, 0, w*S-1, h*S-1), r, outline=FOCUS, width=round(2*self.z*S))
 
 class Button(Base):
-    """kind: flat, toggle, primary, block, link, icon, tool, section, thumb, add, color; var and value: the choice whose state it shows."""
+    """kind: flat, toggle, primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
     def __init__(self, parent, label, action, kind='flat', var=None, value=True, icon=None):
         self.label_font = tkfont.Font(parent, family=BOLD if kind in ('primary', 'section') else FONT if kind in ('tool', 'color', 'link') else MEDIUM, size=9 if kind == 'tool' else 11 if kind == 'section' else 10); z = parent.winfo_fpixels('1i')/96; l = self.label_font.measure(label)/z
-        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 44), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
+        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 44), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
         self.label, self.action, self.kind, self.var, self.value, self.icon, self.picture, self.swatch = label, action, kind, var, value, icon, None, PANEL
         if var is not None: n = var.trace_add('write', lambda *a: self.draw()); self.bind('<Destroy>', lambda e: var.trace_remove('write', n))
         for e, v in (('<Enter>', True), ('<Leave>', False)): self.bind(e, lambda ev, v=v: (setattr(self, 'hover', v), self.draw()))
@@ -75,7 +75,8 @@ class Button(Base):
             W, H = w*S, h*S; full = (0, 0, W-1, H-1)
             if g == 'primary': d.rounded_rectangle(full, r, fill=LINE if self.disabled else '#ffffff' if hover else TEXT)
             elif g == 'section': d.line((0, 0, W, 0), fill=LINE, width=round(k)); icon(d, 'minus' if selected else 'plus', W-15*k, H/2-7.5*k, .8*k, c)
-            elif g == 'color': d.ellipse((k, 3*k, 29*k, 31*k), fill=DIM); d.ellipse((2.4*k, 4.4*k, 27.6*k, 29.6*k), fill=self['bg']); d.ellipse((4*k, 6*k, 26*k, 28*k), fill=LINE if self.disabled else self.swatch)
+            elif g == 'dot': d.ellipse((2*k, 2*k, 26*k, 26*k), fill=LINE if self.disabled else self.swatch, outline=TEXT if hover else None, width=round(2*k))
+            elif g == 'color': d.ellipse((k, 3*k, 29*k, 31*k), fill=TEXT if selected else DIM); d.ellipse((2.4*k, 4.4*k, 27.6*k, 29.6*k), fill=self['bg']); d.ellipse((4*k, 6*k, 26*k, 28*k), fill=LINE if self.disabled else self.swatch)
             elif g == 'thumb':
                 e = 5*k if selected else 0; m = Image.new('L', i.size, 0); ImageDraw.Draw(m).rounded_rectangle((e, e, W-1-e, H-1-e), r-e/2, fill=255); v = Image.new('RGB', i.size, PANEL)
                 if self.picture: v = self.picture.resize(i.size, Image.BILINEAR)
@@ -93,7 +94,26 @@ class Button(Base):
             self.focus_ring(d, w, h, r)
         self.im = smooth(w, h, self['bg'], f); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
         x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'toggle': (48*z, h/2, 'w'), 'link': (0, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
-        if g != 'icon': self.create_text(x, y, text=text, font=self.label_font, fill=c, anchor=a)
+        if g not in ('icon', 'dot'): self.create_text(x, y, text=text, font=self.label_font, fill=c, anchor=a)
+
+class Wheel(Base):
+    """Color wheel: the angle is the hue, the distance to the center the saturation. No brightness: the strength of the light sets it."""
+    def __init__(self, parent, action):
+        super().__init__(parent, 172, 172); self.action, self.hue, self.sat = action, 0, 0; self.bind('<Button-1>', self.pick); self.bind('<B1-Motion>', self.pick)
+        for t, a, b in (('Left', -.01, 0), ('Right', .01, 0), ('Up', 0, .03), ('Down', 0, -.03)): self.bind(f'<{t}>', lambda e, a=a, b=b: self.choose((self.hue+a) % 1, min(1, max(0, self.sat+b))))
+        z = round(172*self.z)*2; Y, X = (np.mgrid[0:z, 0:z]+.5-z/2)/(z/2-14*self.z); d = np.hypot(X, Y); h = (np.arctan2(-Y, X)/(2*np.pi) % 1)[..., None]
+        c = np.clip(np.abs((h*6+np.array((0, 4, 2))) % 6-3)-1, 0, 1); c = 1-np.clip(d, 0, 1)[..., None]*(1-c); m = np.clip((1-d)*(z/2-14*self.z), 0, 1)[..., None]; back = np.array([v//256 for v in self.winfo_rgb(self['bg'])])
+        self.disc = Image.fromarray((c*255*m+back*(1-m)).astype(np.uint8)).resize((z//2, z//2), Image.LANCZOS)
+    def show(self, rgb): self.hue, self.sat = colorsys.rgb_to_hsv(*(v/255 for v in rgb))[:2]; self.draw()
+    def choose(self, h, s):
+        if not self.disabled: self.hue, self.sat = h, s; self.draw(); self.action(tuple(round(255*v) for v in colorsys.hsv_to_rgb(h, s, 1)))
+    def pick(self, e): self.focus_set(); w = self.disc.width/2; x, y = (e.x-w)/(w-7*self.z), (w-e.y)/(w-7*self.z); self.choose(float(np.arctan2(y, x)/(2*np.pi) % 1), min(1, float(np.hypot(x, y))))
+    def draw(self):
+        i = self.disc.convert('L').convert('RGB') if self.disabled else self.disc.copy(); w = i.width; r = w/2-7*self.z; a = 2*np.pi*self.hue; x, y, k = w/2+r*self.sat*np.cos(a), w/2-r*self.sat*np.sin(a), 11*self.z
+        n = round(2*k); m = Image.new('RGBA', (n*S, n*S)); d = ImageDraw.Draw(m); d.ellipse((0, 0, n*S-1, n*S-1), fill='#00000090'); d.ellipse((S, S, (n-1)*S, (n-1)*S), fill='white'); d.ellipse((3.4*S, 3.4*S, (n-3.4)*S, (n-3.4)*S), fill=tuple(round(255*v) for v in colorsys.hsv_to_rgb(self.hue, self.sat, 1)))
+        m = m.resize((n, n), Image.LANCZOS); i.paste(m, (round(x-n/2), round(y-n/2)), m)
+        if self.focus_get() == self: ImageDraw.Draw(i).ellipse((1, 1, w-2, w-2), outline=FOCUS, width=round(2*self.z))
+        self.im = ImageTk.PhotoImage(i, master=self); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
 
 class Slider(Base):
     """Label, value (100 = the moment's own setting) and slider; double-click = start value."""

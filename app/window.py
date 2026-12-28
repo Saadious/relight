@@ -1,11 +1,11 @@
 # Relight window: python window.py
 import os, ctypes, threading, traceback, tkinter as tk, cv2, numpy as np
 from concurrent.futures import Future, ThreadPoolExecutor
-from tkinter import colorchooser, filedialog, messagebox
+from tkinter import filedialog, messagebox
 from PIL import Image, ImageDraw, ImageFont, ImageGrab, ImageOps, ImageTk
 import engine, update
 from depth import depth_map, find_faces, upscale
-from widgets import Button, Slider, icon, loader, BACK, SIDE, PANEL, LINE, DIM, GREY, TEXT, FONT, MEDIUM, BOLD
+from widgets import Button, Slider, Wheel, icon, loader, BACK, SIDE, PANEL, LINE, DIM, GREY, TEXT, FONT, MEDIUM, BOLD
 NAMES = {'dawn': 'Dawn', 'midday': 'Midday', 'golden_hour': 'Golden hour', 'sunset': 'Sunset', 'blue_hour': 'Blue hour', 'night': 'Night'}
 TOOLS = {'light': ('Light', 'Drag the light across the photo.'), 'face': ('Face', 'Drag a box around a face, corner to corner.'),
           'eyes': ('Eyes', 'Drag each red dot onto an eye.'), 'eraser': ('Eraser', 'Paint over the text to remove, then release.')}
@@ -65,6 +65,8 @@ def clean_presets(l):
         except (AssertionError, AttributeError, KeyError, TypeError, ValueError): pass
     return out
 
+QUICK = ((255, 147, 41), (255, 197, 143), (255, 255, 255), (150, 190, 255), (40, 190, 255), (150, 90, 255), (255, 50, 170), (255, 60, 50))      # candle, bulb, white, moon, cyan, violet, pink, red
+
 class App:
     def __init__(self, root):
         self.r = root; self.pool, self.fine_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1); self.fine = self.fine_key = self.timer = None; self.request = 0; self.refining = False; self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
@@ -95,13 +97,14 @@ class App:
         self.film = {n: self.track(Button(h, t, self.pick_look, 'thumb', self.look, n)) for n, t in NAMES.items()}; self.lay_out(self.film.values())
         tk.Label(g, text='My presets', anchor='w', **{**q(g), 'font': (BOLD, 12)}).pack(fill='x', pady=(e(24), e(10))); self.shelf = tk.Frame(g, bg=SIDE); self.shelf.pack(fill='x'); self.tiles = {}; self.show_presets_list()
         # settings of the light
-        p = tk.Frame(root, bg=PANEL, padx=e(20), pady=e(10), width=e(290)); p.grid(row=1, column=3, sticky='ns'); p.pack_propagate(False); self.pages = {}; self.heads = {}; self.swatches = {}; self.open_tab = None
+        p = tk.Frame(root, bg=PANEL, padx=e(20), pady=e(10), width=e(290)); p.grid(row=1, column=3, sticky='ns'); p.pack_propagate(False); self.pages = {}; self.heads = {}; self.swatches = {}; self.open_tab = None; self.coloring = tk.StringVar(); self.open_color = ''
         g = tk.Frame(p, bg=PANEL); g.pack(side='bottom', fill='x'); self.track(Button(g, 'Reset adjustments', self.reset, 'link')).pack(side='left'); self.track(Button(g, 'Undo fix', self.undo, 'link')).pack(side='right')
         for name, l in SLIDERS.items():
             self.heads[name] = Button(p, name, self.click_tab, 'section', self.tab, name); self.heads[name].pack(fill='x'); g = self.pages[name] = tk.Frame(p, bg=PANEL)
             if name == 'Light':
                 k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(14))); k.columnconfigure((0, 1), weight=1, uniform='x')
-                for i, (n, x) in enumerate(dict(key='Main color', sky='Fill color').items()): b = self.swatches[n] = self.track(Button(k, x, lambda n=n: self.pick_color(n), 'color')); b.grid(row=0, column=i, sticky='w')
+                for i, (n, x) in enumerate(dict(key='Main color', sky='Fill color').items()): b = self.swatches[n] = self.track(Button(k, x, self.click_color, 'color', self.coloring, n)); b.grid(row=0, column=i, sticky='w')
+                self.picker = self.build_picker(g, e); g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x')
             for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render)).pack(fill='x', pady=(0, e(8)))
         self.pick_tab(); self.show_colors()
         # photo
@@ -109,7 +112,7 @@ class App:
         self.start_buttons = Button(c, 'Choose a photo', self.open_dialog, 'primary'), Button(c, 'Paste, Ctrl+V', self.paste, 'block')
         c.bind('<Configure>', lambda e: (self.draw(), self.refine())); c.bind('<Button-1>', self.on_press); c.bind('<B1-Motion>', self.on_drag); c.bind('<ButtonRelease-1>', self.on_release)
         for t, d in dict(Left=(-.03, 0), Right=(.03, 0), Up=(0, -.03), Down=(0, .03)).items(): c.bind(f'<{t}>', lambda e, d=d: self.on_arrow(*d))
-        root.bind('<Control-o>', lambda e: self.open_dialog()); root.bind('<Control-v>', lambda e: self.paste()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: self.ready() and self.undo())
+        root.bind('<Control-o>', lambda e: self.open_dialog()); root.bind('<Control-v>', lambda e: isinstance(e.widget, tk.Entry) or self.paste()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: isinstance(e.widget, tk.Entry) or self.ready() and self.undo())
         self.refresh_state(); self.dropped = None; accept_drops(root, self.on_drop)
         dark_title_bar(root)
         if self.settings['check_updates']: self.check_updates(quiet=True)
@@ -322,10 +325,29 @@ class App:
         else: self.use_preset(next(q for q in self.presets if q['name'] == k[1:]))
     def show_colors(self):
         for n, b in self.swatches.items(): b.swatch = self.color(n); b.draw()
+        if self.open_color: c = self.color(self.open_color); self.wheel.show(c); self.code.set('#%02x%02x%02x' % c)
     def color(self, n): c = engine.tint(engine.M[self.moment.get()], **self.tints)[n][1]; return tuple(round(255*float(v)/max(c)) for v in c)
     def pick_color(self, n):
-        c = colorchooser.askcolor('#%02x%02x%02x' % self.color(n), parent=self.r, title='Light color' if n == 'key' else 'Fill color')[0]
-        if c: self.tints[n] = c; self.show_colors(); self.request_render()
+        """Open the color wheel of the main (key) or fill (sky) light in place of the sliders; '' closes it."""
+        self.coloring.set(n); self.open_color = n; self.show_colors()
+        if n: self.sliders.pack_forget(); self.picker.pack(fill='x')
+        else: self.picker.pack_forget(); self.sliders.pack(fill='x')
+    def click_color(self): self.pick_color('' if self.coloring.get() == self.open_color else self.coloring.get())
+    def set_color(self, c):
+        """c: RGB, or None for the color of the moment."""
+        if not self.ready(): return
+        self.tints.pop(self.open_color, None) if c is None else self.tints.update({self.open_color: c}); self.show_colors(); self.request_render()
+    def type_color(self, *a):
+        t = self.code.get().strip().lstrip('#')
+        try: c = tuple(int(t[i:i+2], 16) for i in (0, 2, 4)) if len(t) == 6 else None
+        except ValueError: c = None
+        if c and c != self.color(self.open_color): self.set_color(c)
+        else: self.show_colors()      # not a color: put the current one back
+    def build_picker(self, parent, e):
+        p = tk.Frame(parent, bg=PANEL); self.wheel = self.track(Wheel(p, self.set_color)); self.wheel.pack(pady=(0, e(8))); g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(0, e(10)))
+        for i, c in enumerate(QUICK): g.columnconfigure(i, weight=1); b = self.track(Button(g, '', lambda c=c: self.set_color(c), 'dot')); b.swatch = c; b.grid(row=0, column=i)
+        g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(0, e(8))); box = tk.Frame(g, bg='#242424', padx=e(8), pady=e(6), highlightthickness=1, highlightbackground=LINE); box.pack(side='left'); self.code = tk.StringVar(); c = tk.Entry(box, textvariable=self.code, width=8, bg='#242424', fg=TEXT, insertbackground=TEXT, selectbackground=DIM, relief='flat', highlightthickness=0, bd=0, font=(FONT, 10)); c.pack(); c.bind('<Return>', self.type_color); c.bind('<FocusOut>', self.type_color)
+        Button(g, 'Done', lambda: self.pick_color(''), 'block').pack(side='right'); self.track(Button(g, 'Original', lambda: self.set_color(None), 'flat')).pack(side='right', padx=(0, e(4))); return p
     def reset_sliders(self):
         for l in SLIDERS.values():
             for _, n, _, _, v in l:
