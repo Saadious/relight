@@ -18,7 +18,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 - **Background:** brightness, blur, haze.
 - **Image:** exposure, cool or warm, saturation.
 - **Effects:** contrast, grain, vignette, glow, faded blacks. All off at first: Relight only changes the light unless you add them.
-- **Lens:** lens flare, light streak, light rays, particles (dust, bokeh, snow, rain, embers) and edge light, in several styles. They follow the light, and the character can hide them.
+- **Lens:** lens flare, light streak, light rays, particles (dust, bokeh, snow, rain, embers) and edge light, in several styles. They follow the light or stay where you put them, and the character can hide them.
 - **Fixes:** correct the face or eye position, separate the character from the background, erase on-screen text.
 - **Presets:** save your own looks and use them on any photo.
 - **Upscale:** optional, saves twice as large with sharper details.

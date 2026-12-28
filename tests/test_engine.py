@@ -11,7 +11,7 @@ for name, depth in dict(landscape=ball, flat=np.zeros_like(ball), full=np.full_l
         assert r.shape == im.shape and r.dtype == np.uint8 and np.isfinite(s.n).all() and r.std() > 1, name
 s = m.Scene(im, ball)
 for v in (0, 1):      # every setting at its minimum, then maximum, with pure colors and black
-    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3), ('grain', 0, 3), ('vignette', 0, 2), ('glow', 0, 3), ('fade', 0, 3), ('edge', 0, 2), ('rays', 0, 2), ('dust', 0, 2), ('streak', 0, 2), ('flare', 0, 2))}
+    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3), ('grain', 0, 3), ('vignette', 0, 2), ('glow', 0, 3), ('fade', 0, 3), ('edge', 0, 2), ('rays', 0, 2), ('dust', 0, 2), ('streak', 0, 2), ('flare', 0, 2), ('size', .3, 3))}
     for p in m.M.values():
         for c in ((0, 0, 255), (0, 0, 0)):
             t = m.tint(p, c, c); assert np.isfinite(np.concatenate([t['key'][1], t['amb'], t['face_light'], *t['background']])).all()
@@ -24,6 +24,8 @@ seen = []
 for n, l in m.STYLES.items():
     for q in l: g = gain(.1, .1, **{n: 1, 'styles': {n: q}}); assert g.min() >= -1 and g.max() > 15, (n, q); assert all(np.abs(g-o).max() > 5 for o in seen), (n, q, 'looks like another one'); seen.append(g)
 assert (look(.1, .1, dust=1, styles={}) == look(.1, .1, dust=1, styles={'dust': 'Dust'})).all()
+g = gain(.1, .1, flare=1, source=(.9, .1)); assert g[25:35, 475:485].mean() > 100 > 5*g[25:35, 48:58].mean(), 'the flare must follow its own point'
+for n in ('flare', 'streak', 'dust'): a, b = ((gain(.1, .1, **{n: 1, 'size': k}) > 12).sum() for k in (.5, 2)); assert b > 1.3*a, n+' must grow with the size'
 assert gain(.1, .1, flare=1)[25:35, 48:58].mean() > 100 > 3*gain(260/533, .55, flare=1)[160:170, 255:265].mean(), 'the character hides the flare'; assert gain(.1, .1, rays=1)[60, 100].mean() > 2*gain(.1, .1, rays=1)[170, 260].mean()
 two = (np.where((X-130)**2+(Y-150)**2 < 60**2, 22000, 3000)+np.where((X-400)**2+(Y-150)**2 < 80**2, 60000, 0)).clip(0, 65535).astype(np.uint16)      # a far and a near person
 faces = [(400/533, .5, .12, .2), (130/533, .5, .08, .15)]; t = m.guess_threshold(two, faces); s = m.Scene(im, two, t, faces)

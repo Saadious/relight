@@ -13,7 +13,7 @@ SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / front', 'front'
             'Background': (('Brightness', 'backdrop', 0, 2, 1), ('Blur', 'blur_amount', 0, 1, 0), ('Haze', 'haze', 0, 1, 0)),
             'Image': (('Exposure', 'exposure', -1, 1, 0), ('Cool / warm', 'warmth', -1, 1, 0), ('Saturation', 'saturation', 0, 2, 1)),
             'Effects': (('Contrast', 'contrast', 0, 3, 0), ('Grain', 'grain', 0, 3, 0), ('Vignette', 'vignette', 0, 2, 0), ('Glow', 'glow', 0, 3, 0), ('Faded blacks', 'fade', 0, 3, 0)),
-            'Lens': (('Lens flare', 'flare', 0, 2, 0), ('Light streak', 'streak', 0, 2, 0), ('Light rays', 'rays', 0, 2, 0), ('Particles', 'dust', 0, 2, 0), ('Edge light', 'edge', 0, 2, 0)),
+            'Lens': (('Lens flare', 'flare', 0, 2, 0), ('Light streak', 'streak', 0, 2, 0), ('Light rays', 'rays', 0, 2, 0), ('Particles', 'dust', 0, 2, 0), ('Edge light', 'edge', 0, 2, 0), ('Size', 'size', .3, 3, 1)),
             'Separation': (('Character / background', 'threshold', .05, .95, .35),)}      # label, setting, minimum, maximum, start value
 
 def read_image(path_in):
@@ -60,9 +60,9 @@ def clean_presets(l):
     for q in l if isinstance(l, list) else []:
         try:
             if q['moment'] not in NAMES or not q['name'].strip(): continue
-            light = q.get('light'); light = None if light is None else tuple(min(1, max(0, float(v))) for v in light); assert light is None or len(light) == 2
+            light, lens = (None if v is None else tuple(min(1, max(0, float(u))) for u in v) for v in (q.get('light'), q.get('lens'))); assert all(v is None or len(v) == 2 for v in (light, lens))
             tints = {n: tuple(min(255, max(0, int(v))) for v in c) for n, c in q.get('tints', {}).items() if n in ('key', 'sky')}; assert all(len(c) == 3 for c in tints.values())
-            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}, styles={n: v for n, v in q.get('styles', {}).items() if v in engine.STYLES.get(n, ())}))
+            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, lens=lens, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}, styles={n: v for n, v in q.get('styles', {}).items() if v in engine.STYLES.get(n, ())}))
         except (AssertionError, AttributeError, KeyError, TypeError, ValueError): pass
     return out
 
@@ -70,11 +70,11 @@ QUICK = ((255, 147, 41), (255, 197, 143), (255, 255, 255), (150, 190, 255), (40,
 
 class App:
     def __init__(self, root):
-        self.r = root; self.pool, self.fine_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1); self.fine = self.fine_key = self.timer = None; self.request = 0; self.refining = False; self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
+        self.r = root; self.pool, self.fine_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1); self.fine = self.fine_key = self.timer = None; self.request = 0; self.refining = False; self.lens = None; self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
         self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
         self.z = z = root.winfo_fpixels('1i')/96; e = lambda v: round(v*z); q = lambda s, *f: dict(bg=s['bg'], fg=f[0] if f else TEXT, font=(FONT, 10), padx=0, bd=0)
         self.incoming = self.shown = self.mini = self.preset = None; self.step = 0; self.rings = {}; self.settings = update.load_settings(); self.presets = clean_presets(self.settings['presets'])
-        root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(660), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
+        root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(668), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
         self.moment, self.look, self.tool, self.tab, self.show_original, self.show_presets = tk.StringVar(value='golden_hour'), tk.StringVar(value='golden_hour'), tk.StringVar(value='light'), tk.StringVar(value='Light'), tk.BooleanVar(), tk.BooleanVar(value=True)
         self.val = {n: tk.DoubleVar(value=v) for l in SLIDERS.values() for _, n, _, _, v in l}; self.styles = {n: tk.StringVar(value=l[0]) for n, l in engine.STYLES.items()}; self.cmd = []; self.tints = {}
         root.columnconfigure(2, weight=1); root.rowconfigure(1, weight=1)
@@ -106,8 +106,8 @@ class App:
                 k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(14))); k.columnconfigure((0, 1), weight=1, uniform='x')
                 for i, (n, x) in enumerate(dict(key='Main color', sky='Fill color').items()): b = self.swatches[n] = self.track(Button(k, x, self.click_color, 'color', self.coloring, n)); b.grid(row=0, column=i, sticky='w')
                 self.picker = self.build_picker(g, e); g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x')
-            for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))).pack(fill='x', pady=(0, e(8)))
-        self.pick_tab(); self.show_colors()
+            for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))).pack(fill='x', pady=(0, e(3 if name == 'Lens' else 8)))
+        self.follow = self.track(Button(self.pages['Lens'], 'Follow light', self.follow_light, 'link')); self.pick_tab(); self.show_colors()
         # photo
         self.canvas = c = tk.Canvas(root, bg=BACK, highlightthickness=1, highlightbackground=BACK, highlightcolor=LINE, takefocus=1, width=1, height=1); c.grid(row=1, column=2, sticky='nsew', padx=e(8), pady=e(8))
         self.start_buttons = Button(c, 'Choose a photo', self.open_dialog, 'primary'), Button(c, 'Paste, Ctrl+V', self.paste, 'block')
@@ -159,7 +159,7 @@ class App:
         def done(t):
             self.rendering = False
             if t.exception(): return self.show_error(t.exception())
-            self.rendered = t.result(); self.draw()
+            self.rendered = t.result(); self.draw(); self.show_hint()
             if self.dirty: self.request_render()
             else: self.refine()
         self.wait_for(self.pool.submit(f), done)
@@ -185,7 +185,7 @@ class App:
     def light_setup(self): p = engine.tint(engine.M[self.moment.get()], **self.tints); return p if self.lum is None else engine.move_light(p, *self.lum)
     def scene_setup(self): return self.val['threshold'].get(), self.faces, self.eyes      # no face: the engine guesses one
     def values(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
-    def render_options(self): return {**self.values(), 'styles': {n: v.get() for n, v in self.styles.items()}}
+    def render_options(self): return {**self.values(), 'styles': {n: v.get() for n, v in self.styles.items()}, 'source': self.lens}
 
     # --- settings and updates
     def in_background(self, f, done):
@@ -254,7 +254,7 @@ class App:
             return im, d, s, engine.guess_face(d, s), v, sum((o for _, o in q), ()), mini, {n: mini(engine.M[n], {}) for n in NAMES}, {k['name']: mini(*self.preset_look(k)) for k in self.presets}
         def done(q):
             self.im, self.depth, s, self.guess, self.faces, self.eyes, self.mini, moments, presets = q; self.clean = self.im; self.path_in = None if pasted else os.path.abspath(source); self.version += 1; self.history = []; self.rendered = None
-            if not self.preset: self.lum = None
+            if not self.preset: self.lum = self.lens = None
             self.val['threshold'].set(s); self.show_original.set(False); n = 'Pasted image' if pasted else os.path.basename(source); self.r.title(f'{update.NAME} - {n}'); self.file_name.set(n if len(n) < 31 else n[:14]+'...'+n[-14:]); h, w = self.im.shape[:2]; self.dimensions.set(f'{w} × {h}'); self.request_render()
             for b, i in [(self.film[n], i) for n, i in moments.items()]+[(self.tiles[n], i) for n, i in presets.items() if n in self.tiles]: b.picture = i; b.draw()
         self.run_long('Reading the depth', f, done)
@@ -301,8 +301,12 @@ class App:
         if self.show_original.get(): return
         disc = lambda x, y, a, b, **o: c.create_oval(ox+(x-a)*lw, oy+(y-b)*lh, ox+(x+a)*lw, oy+(y+b)*lh, **o); o = self.tool.get(); u = 1/lw, 1/lh
         if o == 'light':
-            x, y = self.light_position()
-            t = round(26*self.z); i = Image.new('RGBA', (4*t, 4*t)); d = ImageDraw.Draw(i); q = 4*t/26; [d.ellipse((13*q-r*q, 13*q-r*q, 13*q+r*q, 13*q+r*q), outline=l, fill=f, width=round(k*q)) for r, l, f, k in ((13, '#000000a0', None, 4), (12, 'white', None, 2), (6, None, self.color('key'), 0))]
+            x, y = self.light_position(); t = round(26*self.z)
+            if self.on_lens():      # star: point of the lens effects; the light is only recalled by a small ring
+                disc(x, y, 5*self.z*u[0], 5*self.z*u[1], outline='white', width=1); x, y = self.lens or (x, y); t = round(36*self.z); i = Image.new('RGBA', (4*t, 4*t)); d = ImageDraw.Draw(i); s = [(2*t+4*r*self.z*np.cos(k*np.pi/8), 2*t+4*r*self.z*np.sin(k*np.pi/8)) for k in range(17) for r in (15 if k % 4 == 0 else 5 if k % 2 else 8,)]
+                for l, k in (('#000000a0', 5), ('white', 2)): d.line(s+s[1:2], fill=l, width=round(4*k*self.z), joint='curve')
+                self.marker = ImageTk.PhotoImage(i.resize((t, t), Image.LANCZOS), master=self.r); c.create_image(ox+x*lw, oy+y*lh, image=self.marker); return
+            i = Image.new('RGBA', (4*t, 4*t)); d = ImageDraw.Draw(i); q = 4*t/26; [d.ellipse((13*q-r*q, 13*q-r*q, 13*q+r*q, 13*q+r*q), outline=l, fill=f, width=round(k*q)) for r, l, f, k in ((13, '#000000a0', None, 4), (12, 'white', None, 2), (6, None, self.color('key'), 0))]
             self.marker = ImageTk.PhotoImage(i.resize((t, t), Image.LANCZOS), master=self.r); c.create_image(ox+x*lw, oy+y*lh, image=self.marker)
         elif o == 'face': [disc(*v, outline=l, width=k) for v in ([self.draft_face] if self.draft_face else self.faces or [self.guess]) for l, k in (('black', 4), ('white', 2))]
         elif o == 'eyes':
@@ -316,6 +320,14 @@ class App:
             h, w = i.shape[:2]; q = min((L-28)/w, (H-28)/h)
             if q > 0: self.picture = ImageTk.PhotoImage(Image.fromarray((cv2.resize(i, (max(1, round(w*q)), max(1, round(h*q))), interpolation=cv2.INTER_AREA if q < 1 else cv2.INTER_CUBIC)*.36).astype(np.uint8)[..., ::-1]), master=self.r); c.create_image(L/2, H/2, image=self.picture)
         c.create_image(L/2, H/2-16*z, tags='ring', image=self.rings.get(self.step, '')); c.create_text(L/2, H/2+54*z, text=self.message, tags='message', fill=TEXT, font=(BOLD, 12))
+    def on_lens(self):
+        """Is the point on the photo the one of the lens effects? Only while their section is open and one of them is used."""
+        return self.open_tab == 'Lens' and any(self.val[n].get() for n in ('flare', 'streak', 'rays'))
+    def follow_light(self): self.lens = None; self.request_render(); self.show_hint()
+    def show_hint(self):
+        """Text of the top bar, and the button that ties the lens effects to the light again."""
+        self.status.set('' if self.im is None else 'Drag the lens effect.' if self.tool.get() == 'light' and self.on_lens() else TOOLS[self.tool.get()][1])
+        self.follow.pack(anchor='w') if self.lens else self.follow.pack_forget()
     def light_position(self): return self.lum or tuple(min(1, max(0, v)) for v in engine.M[self.moment.get()]['center'])
     def eye_points(self): return self.eyes or engine.guess_eyes(self.guess)
     def pick_moment(self):
@@ -355,10 +367,13 @@ class App:
             for _, n, _, _, v in l:
                 if n != 'threshold': self.val[n].set(v)
         for n, v in self.styles.items(): v.set(engine.STYLES[n][0])
+        self.lens = None
     def reset(self): self.reset_sliders(); self.pick_look()
     def pick_tab(self):
         self.open_tab = self.tab.get()
         for n, g in self.pages.items(): g.pack(fill='x', after=self.heads[n], pady=(round(4*self.z), round(6*self.z))) if n == self.open_tab else g.pack_forget()
+        self.show_hint()
+        if hasattr(self, 'canvas'): self.draw()
     def click_tab(self):
         if self.tab.get() == self.open_tab: self.tab.set('')      # second click: close it
         self.pick_tab()
@@ -378,9 +393,9 @@ class App:
         self.lay_out([*self.tiles.values(), self.track(Button(self.shelf, 'Save this look', self.name_preset, 'add'))])
         for b in self.shelf.winfo_children(): b.state([] if self.ready() else ['disabled'])
     def preset_look(self, q):
-        p = engine.tint(engine.M[q['moment']], **q['tints']); return p if q['light'] is None else engine.move_light(p, *q['light']), {**q['values'], 'styles': q['styles']}
+        p = engine.tint(engine.M[q['moment']], **q['tints']); return p if q['light'] is None else engine.move_light(p, *q['light']), {**q['values'], 'styles': q['styles'], 'source': q['lens']}
     def use_preset(self, q):
-        self.reset_sliders(); self.preset = q['name']; self.moment.set(q['moment']); self.lum = q['light']; self.tints = dict(q['tints'])
+        self.reset_sliders(); self.preset = q['name']; self.moment.set(q['moment']); self.lum = q['light']; self.lens = q['lens']; self.tints = dict(q['tints'])
         for n, v in q['values'].items(): self.val[n].set(v)
         for n, v in q['styles'].items(): self.styles[n].set(v)
         self.show_colors(); self.request_render()
@@ -395,7 +410,7 @@ class App:
     def name_preset(self, old=None):
         """Small window to name the current look, or to rename a preset."""
         if not self.ready(): return
-        w, e, q = self.dialog('Rename' if old else 'Save this look'); look = dict(name='', moment=self.moment.get(), light=self.lum, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
+        w, e, q = self.dialog('Rename' if old else 'Save this look'); look = dict(name='', moment=self.moment.get(), light=self.lum, lens=self.lens, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
         i = self.mini(*self.preset_look(look)); w.preview = ImageTk.PhotoImage(i.resize((e(172), e(134)), Image.LANCZOS), master=w); tk.Label(w, image=w.preview, bd=0).grid(row=0, column=0, rowspan=4, padx=(0, e(20)))
         tk.Label(w, text='Rename this preset' if old else 'Save this look', **{**q, 'font': (BOLD, 13)}).grid(row=0, column=1, sticky='w'); box = tk.Frame(w, bg='#242424', padx=e(10), pady=e(7), highlightthickness=e(1), highlightbackground=GREY); box.grid(row=1, column=1, sticky='ew', pady=e(8)); name = w.name = tk.Entry(box, width=26, bg='#242424', fg=TEXT, insertbackground=TEXT, selectbackground=DIM, relief='flat', highlightthickness=0, bd=0, font=(FONT, 11)); name.insert(0, old or ''); name.pack(fill='x'); name.focus_set(); name.select_range(0, 'end')
         note = w.note = tk.Label(w, text='Keeps the light, colors, sliders and effects.', **{**q, 'fg': GREY}); note.grid(row=2, column=1, sticky='w')
@@ -408,7 +423,7 @@ class App:
             if not old or self.preset == old: self.preset = n; self.look.set('*'+n)
         g = tk.Frame(w, bg=PANEL); g.grid(row=3, column=1, sticky='w', pady=(e(12), 0)); Button(g, 'Rename' if old else 'Save preset', ok, 'primary').pack(side='left'); Button(g, 'Cancel', w.destroy).pack(side='left', padx=e(6)); name.bind('<Return>', ok); self.naming = w
     def explain_upscale(self): self.status.set('Saves at {1} × {0}. Takes longer.'.format(*(2*v for v in self.im.shape[:2])) if self.double.get() else TOOLS[self.tool.get()][1])
-    def pick_tool(self): self.show_original.set(False); self.status.set(TOOLS[self.tool.get()][1]); self.draw()
+    def pick_tool(self): self.show_original.set(False); self.show_hint(); self.draw()
 
     # --- mouse and keyboard
     def locate(self, ev): x, y, l, h = self.image_box; return min(1, max(0, (ev.x-x)/l)), min(1, max(0, (ev.y-y)/h))
@@ -423,7 +438,10 @@ class App:
     def on_drag(self, ev):
         if getattr(self, 'gesture', None) is None: return
         x, y = self.locate(ev); a, b = self.start
-        if self.gesture == 'light': self.lum = (x, y); self.request_render()
+        if self.gesture == 'light':
+            if self.on_lens(): self.lens = (x, y); self.show_hint()
+            else: self.lum = (x, y)
+            self.request_render()
         elif self.gesture == 'face': self.draft_face = ((a+x)/2, (b+y)/2, max(abs(x-a)/2, .001), max(abs(y-b)/2, .001))
         elif self.gesture == 'eyes': q = list(self.eye_points()); q[self.eye_mask] = (x, y); self.eyes = tuple(q); self.faces = self.faces or (self.guess,)
         else: self.stroke.append((x, y))
@@ -444,7 +462,7 @@ class App:
         i = min((i for i, q in enumerate(self.faces) if inside(v, q) or inside(q, v)), key=lambda i: np.hypot(self.faces[i][0]-v[0], self.faces[i][1]-v[1]), default=n)
         self.faces = self.faces[:i]+(v,)+self.faces[i+1:]; self.eyes = self.eyes[:2*i]+engine.guess_eyes(v)+self.eyes[2*i+2:]
     def on_arrow(self, dx, dy):
-        if self.ready() and self.tool.get() == 'light': x, y = self.light_position(); self.lum = (min(1, max(0, x+dx)), min(1, max(0, y+dy))); self.request_render()
+        if self.ready() and self.tool.get() == 'light': x, y = self.lens or self.light_position() if self.on_lens() else self.light_position(); q = (min(1, max(0, x+dx)), min(1, max(0, y+dy))); self.lens, self.lum = (q, self.lum) if self.on_lens() else (self.lens, q); self.request_render()
     def undo(self):
         if self.history: self.clean, self.faces, self.eyes = self.history.pop(); self.version += 1; self.request_render()
 

@@ -37,7 +37,9 @@ changes(lambda: click(z-1, z/2), 'wheel'); assert a.tints['sky'] == (255, 0, 0) 
 a.code.set('zzz'); a.type_color(); assert a.code.get().startswith('#') and len(a.code.get()) == 7; a.code.set('00ffff'); a.type_color(); assert a.tints['sky'] == (0, 255, 255)
 a.set_color(None); assert 'sky' not in a.tints and a.tints['key'] == (255, 40, 200), 'only this light goes back to its color'; a.swatches['sky'].trigger(); r.update(); assert not a.picker.winfo_ismapped() and a.sliders.winfo_ismapped(), 'a second click closes the wheel'
 a.reset(); settle(); assert (a.rendered == ref).all(), 'reset must give the moment back'; changes(adjust('threshold', .3), 'threshold')
-for n in window.SLIDERS: a.tab.set(n); a.pick_tab(); picture('tab_'+n)
+for n in window.SLIDERS:
+    a.tab.set(n); a.pick_tab(); picture('tab_'+n); l = [s for s in a.pages[n].winfo_children()+(a.sliders.winfo_children() if n == 'Light' else []) if isinstance(s, window.Slider)]
+    assert len(l) == len(window.SLIDERS[n]) and all(str(round(100*s.var.get())) in [s.itemcget(q, 'text') for q in s.find_all() if s.type(q) == 'text'] for s in l), n+': every slider shows its value'
 E = types.SimpleNamespace; c = next(w for w in a.pages['Image'].winfo_children() if w.label == 'Exposure'); a.tab.set('Image'); a.pick_tab(); r.update(); assert not c.focus_get() == c
 changes(lambda: (c.grab(E(x=c.winfo_width()-8, y=32)), c.drag(E(x=9999, y=32))), 'mouse'); assert a.val['exposure'].get() == 1
 c.grab(E(x=8, y=5)); assert a.val['exposure'].get() == 1, 'clicking the label must change nothing'
@@ -58,15 +60,17 @@ def name(old=None, text=None):
     a.name_preset(old); w = a.naming; w.attributes('-alpha', 0); w.name.delete(0, 'end'); w.name.insert(0, text or ''); r.update(); picture('8_preset', w); w.name.event_generate('<Return>'); r.update(); w.name.focus_force() if w.winfo_exists() else None; r.update(); return w
 def confirm(w):      # the test window has no keyboard focus: use the button
     if w.winfo_exists(): [c for c in w.winfo_children()[-1].winfo_children()][0].trigger()
-a.film['night'].trigger(); a.lum = (.2, .3); a.tints = {'key': (255, 50, 170)}; a.val['grain'].set(2); a.val['strength'].set(1.5); w = next(s for s in a.pages['Lens'].winfo_children() if s.label == 'Particles'); w.choose('Rain'); assert a.val['dust'].get() == 1, 'choosing a style must show it'; settle(); look = a.rendered.copy()
+a.film['night'].trigger(); a.lum = (.2, .3); a.tints = {'key': (255, 50, 170)}; a.val['grain'].set(2); a.val['strength'].set(1.5); w = next(s for s in a.pages['Lens'].winfo_children() if s.label == 'Particles'); w.choose('Rain'); assert a.val['dust'].get() == 1, 'choosing a style must show it'; settle(); a.tab.set('Lens'); a.pick_tab(); assert not a.on_lens(); a.val['flare'].set(1); lum = a.lum; changes(lambda: gesture((.5, .5), (.8, .1)), 'lens point'); assert np.allclose(a.lens, (.8, .1)) and a.lum == lum and a.follow.winfo_manager() and 'lens effect' in a.status.get(), 'the lens point moves alone'; picture('11_lens')
+a.on_arrow(-.03, 0); settle(); assert abs(a.lens[0]-.77) < 1e-6 and a.lum == lum; look = a.rendered.copy()
 w = name(); confirm(w); assert w.winfo_exists() and not a.presets, 'a name is needed'; w.destroy()
 confirm(name(text='Neon')); settle(); assert [q['name'] for q in a.presets] == ['Neon'] and a.look.get() == '*Neon' and a.tiles['Neon'].picture
-a.film['midday'].trigger(); settle(); assert a.val['grain'].get() == 0 and a.val['strength'].get() == 1 and a.styles['dust'].get() == 'Dust', 'leaving a preset puts the sliders back'
-a.tiles['Neon'].trigger(); settle(); assert a.styles['dust'].get() == 'Rain' and (a.rendered == look).all(), 'a preset must give the same image'; picture('9_presets')
+a.film['midday'].trigger(); settle(); assert a.val['grain'].get() == 0 and a.val['strength'].get() == 1 and a.styles['dust'].get() == 'Dust' and a.lens is None and not a.follow.winfo_manager(), 'leaving a preset puts the sliders back'
+a.tiles['Neon'].trigger(); settle(); assert a.styles['dust'].get() == 'Rain' and abs(a.lens[0]-.77) < 1e-6 and (a.rendered == look).all(), 'a preset must give the same image'; picture('9_presets')
 confirm(name('Neon', 'Neon 2')); assert list(a.tiles) == ['Neon 2'] and a.look.get() == '*Neon 2'
-saved = window.clean_presets(up.load_settings()['presets']); assert saved == window.clean_presets(a.presets) and saved[0]['light'] == (.2, .3), 'presets must survive a restart'
+saved = window.clean_presets(up.load_settings()['presets']); assert saved == window.clean_presets(a.presets) and saved[0]['light'] == (.2, .3) and saved[0]['lens'] == a.lens, 'presets must survive a restart'
+a.follow_light(); settle(); assert a.lens is None; a.tab.set('Light'); a.pick_tab(); changes(lambda: gesture((.3, .3), (.6, .2)), 'light again'); assert np.allclose(a.lum, (.6, .2)) and a.lens is None
 assert window.clean_presets(['x', {}, {'name': 'a', 'moment': 'no'}, {'name': 'a', 'moment': 'night', 'light': [1]}, {'name': 'a', 'moment': 'night', 'values': {'grain': 'x'}}, None]) == [] == window.clean_presets(None)
-assert window.clean_presets([{'name': 'a', 'moment': 'night', 'values': {'grain': 99, 'zzz': 1}, 'styles': {'dust': 'Rain', 'flare': 'no', 'zzz': 'x'}}])[0] == {'name': 'a', 'moment': 'night', 'light': None, 'tints': {}, 'values': {'grain': 3}, 'styles': {'dust': 'Rain'}}, 'presets of 1.1.0 have no styles'
+assert window.clean_presets([{'name': 'a', 'moment': 'night', 'values': {'grain': 99, 'zzz': 1}, 'styles': {'dust': 'Rain', 'flare': 'no', 'zzz': 'x'}}])[0] == {'name': 'a', 'moment': 'night', 'light': None, 'lens': None, 'tints': {}, 'values': {'grain': 3}, 'styles': {'dust': 'Rain'}}, 'presets of 1.1.0 have no styles'
 keep = a.presets; a.presets = [{**keep[0], 'name': f'P{i}'} for i in range(12)]; a.show_presets_list(); r.update(); a.list.yview_moveto(1); r.update(); assert a.list.yview()[0] > .2, 'many presets must scroll'; a.presets = keep; a.show_presets_list(); r.update()
 window.messagebox.askyesno = lambda *x, **k: True; a.delete_preset('Neon 2'); assert not a.presets and a.look.get() == 'night'; a.reset(); settle()
 a.show_presets.set(False); a.toggle_presets(); r.update(); assert not a.side.winfo_ismapped(); a.show_presets.set(True); a.toggle_presets(); r.update(); assert a.side.winfo_ismapped()

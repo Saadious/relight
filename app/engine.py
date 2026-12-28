@@ -128,20 +128,20 @@ class Scene:
             o = np.maximum(o, np.clip((v-g-t*mz-soft*.15)/(soft*(.4+t/reach)), 0, 1)*(1-.55*t/reach))
         return cv2.resize(blur(o, 2.2*self.e), (W, H), interpolation=cv2.INTER_LINEAR)
 
-    def lens(self, r, p, edge, rays, dust, streak, flare, styles):
-        """What the light does in the air and in the lens. It starts from the light, takes its color, and the character can hide it."""
-        H, W = self.h.shape; R = min(H, W); x, y = (min(1, max(0, v)) for v in p['center']); c = np.array(p['key'][1]); c = c/max(c.max(), 1e-3); C = bvr(*c); a = self.a
+    def lens(self, r, p, edge, rays, dust, streak, flare, styles, size, source):
+        """What the light does in the air and in the lens. It takes the color of the light, and the character can hide it."""
+        H, W = self.h.shape; R = min(H, W); lx, ly = (min(1, max(0, v)) for v in p['center']); x, y = source or (lx, ly); c = np.array(p['key'][1]); c = c/max(c.max(), 1e-3); C = bvr(*c); a = self.a
         X, Y = (self.X-x)*W, (self.Y-y)*H; d = cv2.magnitude(X, Y)/R; angle = cv2.phase(X, Y); add = lambda r, o, top=.95: screen(r, np.clip(o, 0, top))
         q = max(2, int(.02*R)); i, j = int(y*(H-1)), int(x*(W-1)); see = 1-float(a[max(0, i-q):i+q+1, max(0, j-q):j+q+1].mean())      # share of the light that is not behind the character
         if edge: r = add(r, self.edge_light(p, C, styles['edge'])*edge)
         if rays: r = add(r, (self.shafts(x, y, d, angle, styles['rays'])*rays)[..., None]*C, .9)
-        if dust: r = add(r, self.particles(x, y, C, p, styles['dust'])*dust)
+        if dust: r = add(r, self.particles(lx, ly, C, p, styles['dust'], size)*dust)
         if streak:
-            line = lambda u, v, n: np.exp(-np.abs(u)/n)*(.95*np.exp(-(v/(.0045*R))**2)+.38*np.exp(-np.abs(v)/(.016*R))); o = line(X, Y, .42*W)[..., None]; s = styles['streak']
+            line = lambda u, v, n: np.exp(-np.abs(u)/n/size)*(.95*np.exp(-(v/(.0045*R*size))**2)+.38*np.exp(-np.abs(v)/(.016*R*size))); o = line(X, Y, .42*W)[..., None]; s = styles['streak']
             if s == 'Cross': o = np.maximum(line(X, Y, .22*R), line(Y, X, .22*R))[..., None]
             hue = (X/W*1.3 % 1)[..., None]*6      # Rainbow: the color changes along the line
             r = add(r, o*streak*(.3+.7*see)*(np.clip(np.abs((hue+np.float32([2, 4, 0])) % 6-3)-1, .12, 1) if s == 'Rainbow' else bvr(.45*c[0]+.2, .45*c[1]+.35, .45*c[2]+.6) if s == 'Cinema' else .25+.75*C))
-        if flare: r = add(r, self.flare(x, y, X, Y, d, angle, C, see, styles['flare'])*flare*(.35+.65*see), .98)
+        if flare: r = add(r, self.flare(x, y, d/size, angle, C, see, styles['flare'], size)*flare*(.35+.65*see), .98)
         return r
 
     def edge_light(self, p, C, style):
@@ -160,28 +160,28 @@ class Scene:
         for k in range(6): z = 1-.30/2**k; o = (o+cv2.warpAffine(o, np.float32([[1/z, 0, x*w*(1-1/z)], [0, 1/z, y*h*(1-1/z)]]), (w, h)))/2
         return cv2.resize(o, (W, H))*(1-.55*self.v)*(1-.35*self.a)*.95
 
-    def particles(self, x, y, C, p, style):
+    def particles(self, x, y, C, p, style, size):
         """Specks in the air, sharp or out of focus; most of them are behind the character."""
         H, W = self.h.shape; R = min(H, W); g = np.random.default_rng(9); front, back = np.zeros((H, W), np.float32), np.zeros((H, W), np.float32); f = np.array(p['sky'][1]); f = bvr(*f/max(f.max(), 1e-3)); tint = np.zeros((H, W, 3), np.float32) if style == 'Bokeh' else None
         if style in ('Rain', 'Embers'):
             for k in range(420 if style == 'Rain' else 170):
-                px, py, l, b, near = g.random(5); q = front if near < .35 else back; px, py = (1.2*px-.1)*W, (py**.6 if style == 'Embers' else py)*H; l, lean, thick = ((.05+.10*l)*R, .16, (.0011+.0014*near)*R) if style == 'Rain' else ((.002+.022*l*l)*R, 1.4*b-.7, (.0018+.0030*l)*R)
+                px, py, l, b, near = g.random(5); q = front if near < .35 else back; px, py = (1.2*px-.1)*W, (py**.6 if style == 'Embers' else py)*H; l, lean, thick = ((.05+.10*l)*R, .16, (.0011+.0014*near)*R) if style == 'Rain' else ((.002+.022*l*l)*R, 1.4*b-.7, (.0018+.0030*l)*R); l, thick = l*size, thick*size
                 end = (px+lean*l, py-l); m = np.floor(np.minimum((px, py), end)-thick-2).astype(int); n = np.ceil(np.maximum((px, py), end)+thick+3).astype(int); m, n = np.maximum(m, 0), np.minimum(n, (W, H))
                 if (n <= m).any(): continue
                 s = slice(m[1], n[1]), slice(m[0], n[0]); u, v = self.X[s]*W-px, self.Y[s]*H-py; L = np.hypot(lean*l, l); k = np.clip((u*lean*l-v*l)/L/L, 0, 1); q[s] += np.exp(-(np.hypot(u-k*lean*l, v+k*l)/thick)**2)*(.12+.25*b if style == 'Rain' else (.5+.7*b)*(1-.7*k))
             if style == 'Embers': return (front+back*(1-self.a))[..., None]*bvr(1, .50, .13)+blur(front+back*(1-self.a), .008*R)[..., None]*bvr(1, .35, .06)*1.4
             return (front+back*(1-self.a))[..., None]*(.55+.25*C+.2*bvr(.7, .85, 1))
         for _ in range({'Dust': 260, 'Bokeh': 46, 'Snow': 620}[style]):
-            px, py, size, b, near = g.random(5); px, py = px*W, py*H; glow = np.exp(-np.hypot(px-x*W, py-y*H)/(.75*R))
-            if style == 'Dust': z = R*(.0016+.019*size**6); b = (.25+.75*b)*(.45+glow)*(.4 if size > .8 else 1.25)
-            elif style == 'Bokeh': z = R*(.016+.050*size); b = (.10+.22*b)*(.6+glow); near = .3+.7*near      # nearly all behind
-            else: z = R*(.0020+.0055*size+.030*max(0, size-.96)*25); b = (.45+.5*b)*(.35 if size > .96 else 1)
-            k = int(2*z+2); i, j = int(py), int(px); s = slice(max(0, i-k), i+k+1), slice(max(0, j-k), j+k+1); m = np.hypot(self.X[s]*W-px, self.Y[s]*H-py)/z; o = b*((1-st(m, .90, 1.06))*(.6+.4*np.clip(m, 0, 1)**4) if style == 'Bokeh' else 1-st(m, .35 if style == 'Snow' else .6, 1.25))
+            px, py, u, b, near = g.random(5); px, py = px*W, py*H; glow = np.exp(-np.hypot(px-x*W, py-y*H)/(.75*R))
+            if style == 'Dust': z = R*(.0016+.019*u**6); b = (.25+.75*b)*(.45+glow)*(.4 if u > .8 else 1.25)
+            elif style == 'Bokeh': z = R*(.016+.050*u); b = (.10+.22*b)*(.6+glow); near = .3+.7*near      # nearly all behind
+            else: z = R*(.0020+.0055*u+.030*max(0, u-.96)*25); b = (.45+.5*b)*(.35 if u > .96 else 1)
+            z *= size; k = int(2*z+2); i, j = int(py), int(px); s = slice(max(0, i-k), i+k+1), slice(max(0, j-k), j+k+1); m = np.hypot(self.X[s]*W-px, self.Y[s]*H-py)/z; o = b*((1-st(m, .90, 1.06))*(.6+.4*np.clip(m, 0, 1)**4) if style == 'Bokeh' else 1-st(m, .35 if style == 'Snow' else .6, 1.25))
             if style == 'Bokeh': tint[s] += (o*(1 if near < .4 else 1-self.a[s]))[..., None]*(C if g.random() < .6 else f)
             else: (front if near < .4 else back)[s] += o
         return tint if style == 'Bokeh' else (front+back*(1-self.a))[..., None]*(.75+.25*C if style == 'Snow' else .35+.65*C)
 
-    def flare(self, x, y, X, Y, d, angle, C, see, style):
+    def flare(self, x, y, d, angle, C, see, style, size):
         """Core, star, reflections through the center of the picture, rainbow ring."""
         H, W = d.shape; R = min(H, W); calm = 1-.7*self.v; to = np.arctan2((.5-y)*H, (.5-x)*W)      # calm: softer over a face
         rays = {'Classic': ((3, .35, 260, .63), (4, 1.1, 420, .35), (5, .2, 700, .25)), 'Star': ((2, 0, 1500, 1.1), (2, np.pi/4, 1100, .55)), 'Halo': (), 'Vintage': ((3, .1, 160, .5),)}[style]
@@ -190,19 +190,20 @@ class Scene:
         spots = {'Classic': ((.45, .030, .30, (1, .75, .5)), (.72, .016, .42, (.6, .9, 1)), (1.12, .055, .19, (.7, 1, .75)), (1.38, .024, .38, (1, .6, .8)), (1.65, .090, .14, (.65, .75, 1)), (2., .038, .27, (1, .85, .6)), (2.25, .13, .10, (.8, .65, 1))),
                  'Vintage': ((.35, .040, .30, (1, .55, .25)), (.62, .075, .18, (1, .7, .3)), (.90, .028, .42, (.4, .9, .85)), (1.25, .110, .15, (1, .5, .25)), (1.55, .050, .30, (.35, .8, .9)), (1.95, .160, .12, (1, .65, .3)))}.get(style, ())
         for t, z, k, q in spots:
-            px, py, z = (x+(.5-x)*t)*W, (y+(.5-y)*t)*H, z*R; s = tuple(slice(max(0, int(m-1.2*z)), max(0, int(m+1.2*z)+1)) for m in (py, px)); u, v = self.X[s]*W-px, self.Y[s]*H-py
+            px, py, z = (x+(.5-x)*t)*W, (y+(.5-y)*t)*H, z*R*size; s = tuple(slice(max(0, int(m-1.2*z)), max(0, int(m+1.2*z)+1)) for m in (py, px)); u, v = self.X[s]*W-px, self.Y[s]*H-py
             g = (np.max([np.abs(u*np.cos(w)+v*np.sin(w)) for w in (.3, .3+np.pi/3, .3+2*np.pi/3)], axis=0) if style == 'Vintage' and u.size else np.hypot(u, v))/z      # Vintage: six-sided, like the blades of an old lens
             o[s] += ((1-st(g, .92, 1.04))*(.55+.45*np.clip(g, 0, 1)**3)*k*calm[s])[..., None]*bvr(*q)*(.4+.6*C)
-        size, wide, strength = {'Classic': (.615, .018, .08), 'Halo': (.36, .030, .20), 'Vintage': (.80, .030, .06)}.get(style, (1, 1, 0)); side = strength*calm*(1 if style == 'Halo' else st(np.cos(angle-to), -.2, 1))
+        ring, wide, strength = {'Classic': (.615, .018, .08), 'Halo': (.36, .030, .20), 'Vintage': (.80, .030, .06)}.get(style, (1, 1, 0)); side = strength*calm*(1 if style == 'Halo' else st(np.cos(angle-to), -.2, 1))
         if strength:
-            for k, m in enumerate((1.03, 1, .97) if style != 'Halo' else (.93, 1, 1.07)): o[..., k] += np.exp(-((d-m*size)/wide)**2)*side      # rainbow
+            for k, m in enumerate((1.03, 1, .97) if style != 'Halo' else (.93, 1, 1.07)): o[..., k] += np.exp(-((d-m*ring)/wide)**2)*side      # rainbow
         return o
 
-    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, styles={}):
+    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, styles={}, size=1, source=None):
         """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
         front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none.
         contrast, grain, vignette, glow (around bright areas) and fade (of the blacks): effects on top of the light, 0 = none, 1 = the moment's setting.
-        edge, rays, dust, streak, flare: see lens; 0 = none; styles: one name of STYLES for some of them."""
+        edge, rays, dust, streak, flare: see lens; 0 = none; styles: one name of STYLES for some of them;
+        size: of the flare, the streak and the particles; source: (x, y) where flare, streak and rays start, None = the light."""
         e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; fk = fk*strength; fs = fs*fill_light; k, s = unit(dk[0], dk[1], dk[2]*front), unit(*ds); f = self.f
         if blur_amount:
             w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
@@ -222,7 +223,7 @@ class Scene:
         r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
         qb, cb = p['haze']; b = haze*(qb*(.35+.65*near)*(1-.72*a)+.6*self.far*(1-a))
         r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))
-        if edge or rays or dust or streak or flare: r = self.lens(np.clip(r, 0, 1), p, edge, rays, dust, streak, flare, {n: styles.get(n, l[0]) for n, l in STYLES.items()})
+        if edge or rays or dust or streak or flare: r = self.lens(np.clip(r, 0, 1), p, edge, rays, dust, streak, flare, {n: styles.get(n, l[0]) for n, l in STYLES.items()}, size, source)
         r = screen(r, .30*glow*blur(np.clip(r-.66, 0, 1), 16*e)) if glow else r
         c = p['contrast']*contrast; r = r*(1-c)+r*r*(3-2*r)*c; r = bvr(.024, .027, .042)*fade+r*(1-.04*fade)
         r *= (1-min(1, p['vignette']*vignette)*st(np.hypot((self.X-.50)/.78, (self.Y-.42)/.80), .45, 1.15))[..., None]
