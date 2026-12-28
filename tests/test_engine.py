@@ -23,6 +23,8 @@ small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground
 s = m.Scene(im, stand, .4); assert s.a[230, 260] > .9 and s.a[150:, :200].max() < .1 and s.a[285, 260] < .1, 'the ground is not part of the character'
+kerb = stand.copy(); kerb[285:] = 65535; bump = (X > 60) & (X < 120) & (Y > 200) & (Y < 230); kerb[bump] += 1600; s = m.Scene(im, kerb, .4)
+assert s.a[230, 260] > .9 and s.a[215, 90] < .1 and s.a[295, 90] < .1, 'neither a bump nor a kerb is a character'
 assert m.find_ground(cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1)/np.float32(65535), .36) is None, 'a chest is not the ground'
 import depth
 l = depth.find_faces(cv2.imdecode(np.fromfile(os.path.join(HERE, 'sample.webp'), np.uint8), 1)); assert len(l) == 1 and np.allclose(l[0][0], (.59, .385, .19, .12), atol=.02), l

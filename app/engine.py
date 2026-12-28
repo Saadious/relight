@@ -57,6 +57,12 @@ def find_ground(pr, threshold):
     if near.mean() < .06 or (z[near] < threshold).mean() < .05: return None
     Y, X = np.mgrid[0:H, 0:W].astype(np.float32); return best[0]*(X+.5)/W+best[1]*(Y+.5)/H+best[2]
 
+def above_ground(up, e):
+    """0 to 1: what stands on the ground. up: height above it. Bumps and a kerb along the bottom are dropped: only what is attached to something clearly higher is kept."""
+    H, W = up.shape; nb, lab, stats, _ = cv2.connectedComponentsWithStats((up > .035).astype(np.uint8)); keep = np.zeros(nb, np.uint8); keep[lab[up > .10]] = 1
+    keep[(stats[:, 2] == W) & (stats[:, 1] > .5*H)] = 0; keep[0] = 0
+    k = 2*max(1, round(20*e))+1; return st(up, .004, .03)*blur(cv2.dilate(keep[lab], np.ones((k, k), np.uint8)).astype(np.float32), 9*e)      # wide and soft: no hard line across a foot
+
 def guess_eyes(face):
     cx, cy, rx, ry = face; return tuple((cx+i*.5*rx, cy-.47*ry) for i in (-1, 1))
 
@@ -85,7 +91,7 @@ class Scene:
         Y, X = np.mgrid[0:H, 0:W].astype(np.float32); self.X, self.Y = X/W, Y/H; L = f.mean(2)
         gau = lambda x, y, a, b, p: np.exp(-(((self.X-x)/a)**2+((self.Y-y)/b)**2)**p)
         near = st(pr, threshold-.05, threshold+.05); ground = find_ground(pr, threshold); edge = max(.8*e, .8)      # below .8 px the outline looks like stairs
-        self.a = a = blur(near if ground is None else near*st(pr-ground, .008, .03), edge); self.outline = np.clip(blur(near, edge)-blur(near, 9*e), 0, 1)      # without the ground: no glow where the feet meet it
+        self.a = a = blur(near if ground is None else near*above_ground(np.where(near > 0, pr-ground, 0), e), edge); self.outline = np.clip(blur(near, edge)-blur(near, 9*e), 0, 1)      # without the ground: no glow where the feet meet it
         self.far = st(threshold-pr, 0, .15)
         v = np.zeros_like(pr)
         for q in faces: inside = gau(*q, 1) > .5; pv = float(np.median(pr[inside])) if inside.any() else .6; v = np.maximum(v, gau(*q, 3)*st(pr, pv-.17, pv-.10))
