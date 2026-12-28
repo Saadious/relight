@@ -8,7 +8,7 @@ out = tempfile.mkdtemp(prefix='relight_'); real = 'depth' in sys.argv; src = os.
 r = tk.Tk(); r.overrideredirect(True); a = window.App(r); r.attributes('-alpha', 0); r.geometry('1200x780+0+0'); r.lower(); errors = []; a.show_error = lambda e: errors.append(repr(e)); r.report_callback_exception = lambda t, e, tb: errors.append(repr(e))
 def settle(s=50):
     t = time.time(); r.update()
-    while a.busy or a.rendering or a.dirty and a.im is not None:
+    while a.busy or a.rendering or a.refining or a.dirty and a.im is not None:
         assert time.time()-t < s, 'too long'; r.update(); time.sleep(.01)
     r.update(); assert not errors, errors
 def picture(name, r=r):
@@ -20,6 +20,8 @@ def gesture(*pts):
     x, y, l, h = a.image_box; e = [types.SimpleNamespace(x=x+p*l, y=y+q*h) for p, q in pts]; a.on_press(e[0]); [a.on_drag(k) for k in e[1:]]; a.on_release(e[-1]); settle()
 r.update(); picture('0_empty'); assert not a.ready() and not a.open_buttons[0].disabled
 seen = []; draw_busy = a.draw_busy; a.draw_busy = lambda L, H: (draw_busy(L, H), seen.append(a.incoming is not None)); t = time.time(); a.load(src, None if real else cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1)); settle(); print('opening %.1fs' % (time.time()-t)); picture('1_open'); assert seen[0] == False and seen[-1] and a.rings, 'the ring, then the photo under it'
+assert a.rendered.shape[1::-1] == a.image_box[2:] and a.dimensions.get() == '1125 × 2000', 'the preview must have the pixels on screen'
+r.geometry('1700x1300'); r.update(); a.refine(); settle(); assert a.rendered.shape[1::-1] == a.image_box[2:] and a.image_box[2] > 600, a.image_box; r.geometry('1200x780'); r.update(); a.refine(); settle()
 if real: print('real depth ok'); r.destroy(); sys.exit()
 def changes(f, what):
     v = a.rendered.copy(); f(); settle(); e = np.abs(v.astype(int)-a.rendered); print('%-12s changes the image by %.2f, at most %d' % (what, e.mean(), e.max())); assert e.max() >= 4, what

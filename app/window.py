@@ -67,7 +67,7 @@ def clean_presets(l):
 
 class App:
     def __init__(self, root):
-        self.r = root; self.pool = ThreadPoolExecutor(1); self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
+        self.r = root; self.pool, self.fine_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1); self.fine = self.fine_key = self.timer = None; self.request = 0; self.refining = False; self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
         self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
         self.z = z = root.winfo_fpixels('1i')/96; e = lambda v: round(v*z); q = lambda s, *f: dict(bg=s['bg'], fg=f[0] if f else TEXT, font=(FONT, 10), padx=0, bd=0)
         self.incoming = self.shown = self.mini = self.preset = None; self.step = 0; self.rings = {}; self.settings = update.load_settings(); self.presets = clean_presets(self.settings['presets'])
@@ -80,8 +80,8 @@ class App:
         self.track(Button(top, 'Save', self.save, 'primary')).pack(**right); self.double = tk.BooleanVar(); self.track(Button(top, 'Upscale ×2', self.explain_upscale, 'toggle', self.double)).pack(**right); Button(top, 'Settings', self.open_settings, 'icon', icon='settings').pack(**right); self.track(Button(top, 'Contact sheet', self.save_contact_sheet)).pack(**right); self.track(Button(top, 'Before / after', self.draw, var=self.show_original)).pack(**right)
         self.open_buttons = [Button(top, 'Paste', self.paste), Button(top, 'Open', self.open_dialog)]; [b.pack(**right) for b in self.open_buttons]
         self.update_button = Button(top, 'Update available', self.open_settings, 'block'); self.panel = None; self.found = None; self.progress = 0; self.update_text = tk.StringVar(value='')
-        self.file_name, self.status = tk.StringVar(), tk.StringVar()
-        tk.Label(top, text='Relight', **{**q(top), 'font': (BOLD, 14)}).pack(side='left', padx=(0, e(12))); tk.Label(top, textvariable=self.file_name, **q(top)).pack(side='left'); tk.Label(top, textvariable=self.status, anchor='w', **q(top, GREY)).pack(side='left', fill='x', expand=True, padx=(e(8), 0))
+        self.file_name, self.dimensions, self.status = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        tk.Label(top, text='Relight', **{**q(top), 'font': (BOLD, 14)}).pack(side='left', padx=(0, e(12))); tk.Label(top, textvariable=self.file_name, **q(top)).pack(side='left'); tk.Label(top, textvariable=self.dimensions, **q(top, GREY)).pack(side='left', padx=(e(8), e(6))); tk.Label(top, textvariable=self.status, anchor='w', **q(top, GREY)).pack(side='left', fill='x', expand=True, padx=(e(8), 0))
         # tools
         g = tk.Frame(root, bg=PANEL, padx=e(7), pady=e(12)); g.grid(row=1, column=0, sticky='ns')
         for k, v in TOOLS.items(): self.track(Button(g, v[0], self.pick_tool, 'tool', self.tool, k, k)).pack(pady=(0, e(6)))
@@ -107,7 +107,7 @@ class App:
         # photo
         self.canvas = c = tk.Canvas(root, bg=BACK, highlightthickness=1, highlightbackground=BACK, highlightcolor=LINE, takefocus=1, width=1, height=1); c.grid(row=1, column=2, sticky='nsew', padx=e(8), pady=e(8))
         self.start_buttons = Button(c, 'Choose a photo', self.open_dialog, 'primary'), Button(c, 'Paste, Ctrl+V', self.paste, 'block')
-        c.bind('<Configure>', lambda e: self.draw()); c.bind('<Button-1>', self.on_press); c.bind('<B1-Motion>', self.on_drag); c.bind('<ButtonRelease-1>', self.on_release)
+        c.bind('<Configure>', lambda e: (self.draw(), self.refine())); c.bind('<Button-1>', self.on_press); c.bind('<B1-Motion>', self.on_drag); c.bind('<ButtonRelease-1>', self.on_release)
         for t, d in dict(Left=(-.03, 0), Right=(.03, 0), Up=(0, -.03), Down=(0, .03)).items(): c.bind(f'<{t}>', lambda e, d=d: self.on_arrow(*d))
         root.bind('<Control-o>', lambda e: self.open_dialog()); root.bind('<Control-v>', lambda e: self.paste()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: self.ready() and self.undo())
         self.refresh_state(); self.dropped = None; accept_drops(root, self.on_drop)
@@ -134,7 +134,7 @@ class App:
             try:
                 if t.exception(): self.show_error(t.exception())
                 else: done(t.result())
-            finally: self.status.set(self.status.get() or TOOLS[self.tool.get()][1] if self.im is not None else ''); self.refresh_state(); self.draw()
+            finally: self.refine(); self.status.set(self.status.get() or TOOLS[self.tool.get()][1] if self.im is not None else ''); self.refresh_state(); self.draw()
             if self.dropped: c, self.dropped = self.dropped, None; self.load(c)
         self.wait_for(self.pool.submit(f), finish)
     def spin(self):
@@ -145,7 +145,8 @@ class App:
         if self.step not in self.rings: self.rings[self.step] = ImageTk.PhotoImage(loader(self.step, s), master=self.r)
         self.canvas.itemconfigure('ring', image=self.rings[self.step]); self.canvas.itemconfigure('message', text=self.message); self.r.after(33, self.spin)
     def request_render(self):
-        self.dirty = True
+        """Quick small image first, to follow the mouse; then a sharp one."""
+        self.dirty = True; self.request += 1
         if self.im is None or self.rendering: return
         self.dirty, self.rendering = False, True; k = (self.version, *self.scene_setup()); im, depth, p, o = self.clean, self.depth, self.light_setup(), self.render_options()
         def f():
@@ -156,7 +157,27 @@ class App:
             if t.exception(): return self.show_error(t.exception())
             self.rendered = t.result(); self.draw()
             if self.dirty: self.request_render()
+            else: self.refine()
         self.wait_for(self.pool.submit(f), done)
+    def refine(self):
+        """Once nothing moves any more, compute the preview again with exactly the pixels on screen."""
+        if self.timer: self.r.after_cancel(self.timer)
+        self.refining = self.im is not None; self.timer = self.r.after(150, self.start_refine) if self.refining else None
+    def start_refine(self):
+        self.timer = None; n = self.request; size = self.image_box[2:]
+        if self.im is None or self.rendering or self.busy or self.rendered is None or self.rendered.shape[1::-1] == size: self.refining = False; return
+        im, depth, k, p, o = self.clean, self.depth, (self.version, *self.scene_setup()), self.light_setup(), self.render_options()
+        def f():
+            if (k, size) != self.fine_key: self.fine = engine.Scene(*(cv2.resize(v, size, interpolation=cv2.INTER_AREA if size[0] < v.shape[1] else cv2.INTER_CUBIC) for v in (im, depth)), *k[1:]); self.fine_key = k, size
+            return self.fine.render(p, **o)
+        def done(t):
+            if self.timer: return      # already asked again
+            self.refining = False
+            if t.exception(): return self.show_error(t.exception())
+            if n != self.request or self.busy: return
+            self.rendered = t.result(); self.draw()
+            if size != self.image_box[2:]: self.refine()      # the window changed meanwhile
+        self.wait_for(self.fine_pool.submit(f), done)
     def light_setup(self): p = engine.tint(engine.M[self.moment.get()], **self.tints); return p if self.lum is None else engine.move_light(p, *self.lum)
     def scene_setup(self): return self.val['threshold'].get(), self.faces, self.eyes      # no face: the engine guesses one
     def render_options(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
@@ -229,7 +250,7 @@ class App:
         def done(q):
             self.im, self.depth, s, self.guess, self.faces, self.eyes, self.mini, moments, presets = q; self.clean = self.im; self.path_in = None if pasted else os.path.abspath(source); self.version += 1; self.history = []; self.rendered = None
             if not self.preset: self.lum = None
-            self.val['threshold'].set(s); self.show_original.set(False); n = 'Pasted image' if pasted else os.path.basename(source); self.r.title(f'{update.NAME} - {n}'); self.file_name.set(n if len(n) < 31 else n[:14]+'...'+n[-14:]); self.request_render()
+            self.val['threshold'].set(s); self.show_original.set(False); n = 'Pasted image' if pasted else os.path.basename(source); self.r.title(f'{update.NAME} - {n}'); self.file_name.set(n if len(n) < 31 else n[:14]+'...'+n[-14:]); h, w = self.im.shape[:2]; self.dimensions.set(f'{w} × {h}'); self.request_render()
             for b, i in [(self.film[n], i) for n, i in moments.items()]+[(self.tiles[n], i) for n, i in presets.items() if n in self.tiles]: b.picture = i; b.draw()
         self.run_long('Reading the depth', f, done)
     def ask_name(self, suffix):
@@ -360,7 +381,7 @@ class App:
             w.destroy(); self.store_presets(); self.tiles[n].picture = i; self.tiles[n].draw()
             if not old or self.preset == old: self.preset = n; self.look.set('*'+n)
         g = tk.Frame(w, bg=PANEL); g.grid(row=3, column=1, sticky='w', pady=(e(12), 0)); Button(g, 'Rename' if old else 'Save preset', ok, 'primary').pack(side='left'); Button(g, 'Cancel', w.destroy).pack(side='left', padx=e(6)); name.bind('<Return>', ok); self.naming = w
-    def explain_upscale(self): self.status.set('Saves twice as large. Takes longer.' if self.double.get() else TOOLS[self.tool.get()][1])
+    def explain_upscale(self): self.status.set('Saves at {1} × {0}. Takes longer.'.format(*(2*v for v in self.im.shape[:2])) if self.double.get() else TOOLS[self.tool.get()][1])
     def pick_tool(self): self.show_original.set(False); self.status.set(TOOLS[self.tool.get()][1]); self.draw()
 
     # --- mouse and keyboard
