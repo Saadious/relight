@@ -53,7 +53,20 @@ a.open_settings(); a.panel.attributes('-alpha', 0); r.update(); a.panel.choice.t
 up.EXE = 'x'; up.find_update = lambda: dict(version='9.9.9', size=180*10**6); a.update_action.trigger(); until(lambda: a.found); r.update(); assert a.update_button.winfo_ismapped() and a.update_action.label == 'Install update'; picture('6_update'); picture('6_settings', a.panel)
 def broken(u, p): raise OSError('simulated')
 up.install = broken; a.update_action.trigger(); until(lambda: 'nothing was changed' in a.update_text.get()); assert a.found, 'it must be possible to try again'
-asked = []; window.messagebox.askyesno = lambda *x, **k: asked.append(x); up.install = lambda u, p: p(1); a.update_action.trigger(); until(lambda: asked); assert not a.found and not a.update_button.winfo_ismapped() and a.update_action.disabled; a.panel.destroy(); up.EXE = None
+asked = []; real_ask = a.ask; a.ask = lambda *x: asked.append(x); up.install = lambda u, p: p(1); a.update_action.trigger(); until(lambda: asked); assert not a.found and not a.update_button.winfo_ismapped() and a.update_action.disabled; a.panel.destroy(); up.EXE = None; a.ask = real_ask
+# messages and menus, really shown
+def answer(f, act, shot=None):      # f waits for the answer: act on the message once it is there
+    def g():
+        w = a.asking
+        if shot: picture(shot, w)
+        assert r.grab_current() == w, 'the app must wait for the answer'; act(w)
+    r.after(150, g); return f()
+buttons = lambda w: {b.label: b for b in w.buttons.winfo_children() if isinstance(b, window.Button)}
+q = lambda: a.ask('Delete "Neon"?', 'This preset cannot be brought back.', 'Delete', 'Cancel')
+assert answer(q, lambda w: buttons(w)['Delete'].trigger(), '13_question') and not answer(q, lambda w: buttons(w)['Cancel'].trigger()) and not answer(q, lambda w: w.destroy()) and a.asking is None and r.grab_current() is None
+answer(lambda: a.ask('Something went wrong', 'cannot read the file C:/a very long folder name/another long folder name/the photo of the evening.webp'), lambda w: buttons(w)['OK'].trigger(), '13_error')
+s = next(w for w in a.pages['Lens'].winfo_children() if w.label == 'Lens flare'); a.tab.set('Lens'); a.pick_tab(); r.update(); s.grab(E(x=s.label_font.measure(s.label)+5, y=8)); m = s.menu; r.update(); assert m.winfo_exists() and r.grab_current() == m; picture('14_menu', m)
+m.rows[2].trigger(); settle(); assert not m.winfo_exists() and s.style.get() == window.engine.STYLES['flare'][2] and a.val['flare'].get() == 1 and r.grab_current() is None; a.reset(); settle()
 r.after(300, lambda: picture('7_loading')); a.run_long('Reading the depth', lambda: time.sleep(1), lambda q: None); settle()
 # presets
 def name(old=None, text=None):
@@ -72,7 +85,7 @@ a.follow_light(); settle(); assert a.lens is None; a.tab.set('Light'); a.pick_ta
 assert window.clean_presets(['x', {}, {'name': 'a', 'moment': 'no'}, {'name': 'a', 'moment': 'night', 'light': [1]}, {'name': 'a', 'moment': 'night', 'values': {'grain': 'x'}}, None]) == [] == window.clean_presets(None)
 assert window.clean_presets([{'name': 'a', 'moment': 'night', 'values': {'grain': 99, 'zzz': 1}, 'styles': {'dust': 'Rain', 'flare': 'no', 'zzz': 'x'}}])[0] == {'name': 'a', 'moment': 'night', 'light': None, 'lens': None, 'tints': {}, 'values': {'grain': 3}, 'styles': {'dust': 'Rain'}}, 'presets of 1.1.0 have no styles'
 keep = a.presets; a.presets = [{**keep[0], 'name': f'P{i}'} for i in range(12)]; a.show_presets_list(); r.update(); a.list.yview_moveto(1); r.update(); assert a.list.yview()[0] > .2, 'many presets must scroll'; a.presets = keep; a.show_presets_list(); r.update()
-window.messagebox.askyesno = lambda *x, **k: True; a.delete_preset('Neon 2'); assert not a.presets and a.look.get() == 'night'; a.reset(); settle()
+a.ask = lambda *x: True; a.delete_preset('Neon 2'); assert not a.presets and a.look.get() == 'night'; a.reset(); settle()
 a.show_presets.set(False); a.toggle_presets(); r.update(); assert not a.side.winfo_ismapped(); a.show_presets.set(True); a.toggle_presets(); r.update(); assert a.side.winfo_ismapped()
 a.heads['Image'].trigger(); assert a.pages['Image'].winfo_manager(); a.heads['Image'].trigger(); assert not a.pages['Image'].winfo_manager(), 'a second click closes a section'; a.tab.set('Light'); a.pick_tab()
 def tool(o): a.tool.set(o); a.pick_tool()
@@ -85,7 +98,7 @@ settle(); assert a.clean is a.im and (a.faces, a.eyes) == vv and not a.history
 tool('face'); gesture((.05, .05), (.2, .2)); assert len(a.faces) == 2 and len(a.eyes) == 4, 'a box elsewhere must add a face'; a.undo(); settle()
 a.faces, a.eyes = (), (); gesture((.05, .05), (.2, .2)); assert len(a.faces) == 1, 'a box must replace the guessed face'; a.undo(); a.faces, a.eyes = vv; a.request_render(); settle()
 a.show_original.set(True); a.draw(); picture('5_before'); a.show_original.set(False)
-base = f'{out}/output é'; F = window.filedialog; F.asksaveasfilename = lambda **k: base+'.png'; window.messagebox.askyesno = lambda *x, **k: False; warnings = []; window.messagebox.showwarning = lambda *x, **k: warnings.append(x)
+base = f'{out}/output é'; F = window.filedialog; F.asksaveasfilename = lambda **k: base+'.png'; warnings = []; a.ask = lambda *x: warnings.append(x)
 for s in ('.png', '.jpg'):
     if os.path.exists(base+s): os.remove(base+s)
 t = time.time(); a.save(); settle(); print('saving %.1fs' % (time.time()-t)); p, j = (window.read_image(base+s) for s in ('.png', '.jpg')); assert p.shape == j.shape == a.im.shape
@@ -98,7 +111,7 @@ given = []; window.upscale = lambda im, p: (given.append(im), cv2.resize(im, Non
 changes(adjust('exposure', .5), 'exposure alone'); assert window.clean_presets([{'name': 'a', 'moment': 'original'}]); a.double.set(False); window.upscale = real_up; F.asksaveasfilename = lambda **k: base+'.png'; a.film['night'].trigger(); settle(); a.val['exposure'].set(0); a.request_render(); settle(); assert not any(s.disabled for s in w)
 m = os.path.getmtime(base+'.png'); a.save(); settle(); assert os.path.getmtime(base+'.png') == m, 'refusal to overwrite was ignored'
 F.asksaveasfilename = lambda **k: src[:-5]+'.png'; a.path_in = src[:-5]+'.png'; assert a.ask_name('x') is None and warnings; a.path_in = src
-F.asksaveasfilename = lambda **k: f'{out}/sheet'; window.messagebox.askyesno = lambda *x, **k: True; t = time.time(); a.save_contact_sheet(); settle(); print('contact sheet %.1fs' % (time.time()-t))
+F.asksaveasfilename = lambda **k: f'{out}/sheet'; a.ask = lambda *x: True; t = time.time(); a.save_contact_sheet(); settle(); print('contact sheet %.1fs' % (time.time()-t))
 def on_drop(c):      # send the same message as Windows
     d = np.array([20, 0, 0, 0, 1], np.uint32).tobytes()+(os.path.abspath(c)+'\0\0').encode('utf-16le'); k, u = ctypes.windll.kernel32, ctypes.windll.user32
     k.GlobalAlloc.restype = k.GlobalLock.restype = ctypes.c_void_p; k.GlobalAlloc.argtypes = (ctypes.c_uint, ctypes.c_size_t); k.GlobalLock.argtypes = k.GlobalUnlock.argtypes = (ctypes.c_void_p,); u.PostMessageW.argtypes = (ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p)
@@ -110,7 +123,7 @@ on_drop(f'{out}/output é.png'); t = time.time()
 while len(received) < 2 and time.time()-t < 5: r.update(); time.sleep(.01)
 assert received[1:] == [os.path.abspath(f'{out}/output é.png')], received; a.load = real_load; print('drag and drop ok')
 # paste: nothing, a file, an image
-grab = window.ImageGrab.grabclipboard; info = []; window.messagebox.showinfo = lambda *x, **k: info.append(x); window.ImageGrab.grabclipboard = lambda: None; a.paste(); assert info and a.path_in == src
+grab = window.ImageGrab.grabclipboard; info = []; a.ask = lambda *x: info.append(x); window.ImageGrab.grabclipboard = lambda: None; a.paste(); assert info and a.path_in == src
 a.load = received.append; window.ImageGrab.grabclipboard = lambda: [src]; a.paste(); assert received[-1] == src; a.load = real_load
 fake = window.depth_map; window.depth_map = lambda x: cv2.resize(cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1), x.shape[1::-1]); window.ImageGrab.grabclipboard = lambda: Image.open(src).resize((450, 800)).convert('RGBA'); a.paste(); settle(); window.depth_map = fake; window.ImageGrab.grabclipboard = grab
 assert a.im.shape == (800, 450, 3) and a.path_in is None and a.file_name.get() == 'Pasted image'; F.asksaveasfilename = lambda **k: (info.append(k), '')[1]; a.save(); assert info[-1]['initialfile'].startswith('pasted_image_'); print('paste ok')

@@ -1,11 +1,11 @@
 # Relight window: python window.py
 import os, ctypes, threading, traceback, tkinter as tk, cv2, numpy as np
 from concurrent.futures import Future, ThreadPoolExecutor
-from tkinter import filedialog, messagebox
+from tkinter import filedialog
 from PIL import Image, ImageDraw, ImageFont, ImageGrab, ImageOps, ImageTk
 import engine, update
 from depth import depth_map, find_faces, upscale
-from widgets import Button, Slider, Wheel, icon, loader, BACK, SIDE, PANEL, LINE, DIM, GREY, TEXT, FONT, MEDIUM, BOLD
+from widgets import Button, Field, Slider, Wheel, frame_style, icon, loader, popup, smooth, BACK, SIDE, PANEL, LINE, DIM, GREY, TEXT, FONT, MEDIUM, BOLD
 NAMES = {'dawn': 'Dawn', 'midday': 'Midday', 'golden_hour': 'Golden hour', 'sunset': 'Sunset', 'blue_hour': 'Blue hour', 'night': 'Night'}
 LOOKS = {**NAMES, 'original': 'Original light'}      # the last one does not relight: only the image settings, the effects and the upscaler
 TOOLS = {'light': ('Light', 'Drag the light across the photo.'), 'face': ('Face', 'Drag a box around a face, corner to corner.'),
@@ -72,7 +72,7 @@ QUICK = ((255, 147, 41), (255, 197, 143), (255, 255, 255), (150, 190, 255), (40,
 class App:
     def __init__(self, root):
         self.r = root; self.pool, self.fine_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1); self.fine = self.fine_key = self.timer = None; self.request = 0; self.refining = False; self.lens = None; self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
-        self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
+        self.failing = False; self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
         self.z = z = root.winfo_fpixels('1i')/96; e = lambda v: round(v*z); q = lambda s, *f: dict(bg=s['bg'], fg=f[0] if f else TEXT, font=(FONT, 10), padx=0, bd=0)
         self.incoming = self.shown = self.mini = self.preset = None; self.step = 0; self.rings = {}; self.settings = update.load_settings(); self.presets = clean_presets(self.settings['presets'])
         root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(668), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
@@ -83,7 +83,7 @@ class App:
         top = tk.Frame(root, bg=PANEL, padx=e(16), pady=e(11)); top.grid(row=0, column=0, columnspan=4, sticky='ew'); right = dict(side='right', padx=(e(4), 0))
         self.track(Button(top, 'Save', self.save, 'primary')).pack(**right); self.double = tk.BooleanVar(); self.track(Button(top, 'Upscale ×2', self.explain_upscale, 'toggle', self.double)).pack(**right); Button(top, 'Settings', self.open_settings, 'icon', icon='settings').pack(**right); self.track(Button(top, 'Contact sheet', self.save_contact_sheet)).pack(**right); self.track(Button(top, 'Before / after', self.draw, var=self.show_original)).pack(**right)
         self.open_buttons = [Button(top, 'Paste', self.paste), Button(top, 'Open', self.open_dialog)]; [b.pack(**right) for b in self.open_buttons]
-        self.update_button = Button(top, 'Update available', self.open_settings, 'block'); self.panel = self.card = None; self.found = None; self.progress = 0; self.update_text = tk.StringVar(value='')
+        self.update_button = Button(top, 'Update available', self.open_settings, 'block'); self.panel = self.asking = None; self.cards = []; self.found = None; self.progress = 0; self.update_text = tk.StringVar(value='')
         self.file_name, self.dimensions, self.status = tk.StringVar(), tk.StringVar(), tk.StringVar()
         tk.Label(top, text='Relight', **{**q(top), 'font': (BOLD, 14)}).pack(side='left', padx=(0, e(12))); tk.Label(top, textvariable=self.file_name, **q(top)).pack(side='left'); tk.Label(top, textvariable=self.dimensions, **q(top, GREY)).pack(side='left', padx=(e(8), e(6))); tk.Label(top, textvariable=self.status, anchor='w', **q(top, GREY)).pack(side='left', fill='x', expand=True, padx=(e(8), 0))
         # tools
@@ -116,7 +116,7 @@ class App:
         for t, d in dict(Left=(-.03, 0), Right=(.03, 0), Up=(0, -.03), Down=(0, .03)).items(): c.bind(f'<{t}>', lambda e, d=d: self.on_arrow(*d))
         root.bind('<Control-o>', lambda e: self.open_dialog()); root.bind('<Control-v>', lambda e: isinstance(e.widget, tk.Entry) or self.paste()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: isinstance(e.widget, tk.Entry) or self.ready() and self.undo())
         self.refresh_state(); self.dropped = None; accept_drops(root, self.on_drop)
-        dark_title_bar(root); root.bind('<Configure>', lambda ev: self.place_card())
+        dark_title_bar(root); frame_style(root, (35, 0x2c2c2c)); root.bind('<Configure>', lambda ev: self.place_cards()); root.bind('<Tab>', lambda ev: self.canvas.configure(highlightcolor=LINE)); root.bind('<FocusIn>', lambda ev: self.asking and self.asking.winfo_exists() and self.asking.focus_force())
         if self.settings['check_updates']: self.check_updates(quiet=True)
 
     # --- construction
@@ -127,7 +127,8 @@ class App:
         for w in self.open_buttons: w.state(['disabled'] if self.busy else [])
         if self.moment.get() == 'original': [w.state(['disabled']) for w in self.sliders.winfo_children()]      # they would change nothing
     def show_error(self, e):
-        traceback.print_exception(e); messagebox.showerror('Relight', f'Something went wrong: {e}', parent=self.r)
+        traceback.print_exception(e)
+        if not self.failing: self.failing = True; self.r.after_idle(lambda: (self.ask('Something went wrong', str(e) or type(e).__name__), setattr(self, 'failing', False)))      # one at a time, and the work in progress can finish
 
     # --- background work: one job at a time, the window stays responsive
     def wait_for(self, task, done):
@@ -197,18 +198,29 @@ class App:
             try: t.set_result(f())
             except Exception as e: t.set_exception(e)
         threading.Thread(target=run, daemon=True).start(); self.wait_for(t, done)
-    def dialog(self):
-        """Card over the app, without the title bar of Windows. One at a time; it follows the main window."""
-        if self.card: self.card.destroy()
-        e = lambda v: round(v*self.z); w = self.card = tk.Toplevel(self.r, bg=PANEL, padx=e(24), pady=e(20)); w.withdraw(); w.overrideredirect(True); w.transient(self.r); w.bind('<Escape>', lambda ev: w.destroy()); w.bind('<Configure>', lambda ev: self.place_card())
+    def dialog(self, over=False):
+        """Card over the app, without the title bar of Windows; it follows the main window. It replaces the cards already open, or goes over them."""
+        if not over: [w.destroy() for w in self.cards if w.winfo_exists()]
+        e = lambda v: round(v*self.z); w = tk.Toplevel(self.r, bg=PANEL, padx=e(24), pady=e(20)); self.cards = [c for c in self.cards if c.winfo_exists()]+[w]; w.withdraw(); w.overrideredirect(True); w.transient(self.r); w.bind('<Escape>', lambda ev: w.destroy()); w.bind('<Configure>', lambda ev: self.place_cards())
         def show():
-            if not w.winfo_exists(): return
-            self.place_card(); w.deiconify(); w.lift(); (w.focus_lastfor() or w).focus_force()
-            for n, v in ((33, 2), (34, 0x5a5a5a)): ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(w.wm_frame(), 16)), n, ctypes.byref(ctypes.c_int(v)), 4)      # round corners and thin border: Windows 11, ignored by Windows 10
-        w.after_idle(show); return w, e, dict(bg=PANEL, fg=TEXT, font=(FONT, 10), anchor='w', padx=0)
-    def place_card(self):
-        w = self.card
-        if w and w.winfo_exists(): w.geometry(f'+{self.r.winfo_rootx()+(self.r.winfo_width()-w.winfo_reqwidth())//2}+{self.r.winfo_rooty()+round(140*self.z)}')
+            if w.winfo_exists(): self.place_cards(); w.deiconify(); w.lift(); frame_style(w); (w.first or w).focus_force()
+        def back(ev):      # without this the keyboard goes nowhere once the card is closed
+            if ev.widget is w: self.r.after_idle(lambda: next((c.first or c for c in reversed(self.cards) if c.winfo_exists()), self.r.focus_lastfor() or self.r).focus_force())
+        w.first = None; w.bind('<Destroy>', back); w.after_idle(show); return w, e, dict(bg=PANEL, fg=TEXT, font=(FONT, 10), anchor='w', padx=0)
+    def place_cards(self):
+        for w in self.cards:
+            if w.winfo_exists(): w.geometry(f'+{self.r.winfo_rootx()+(self.r.winfo_width()-w.winfo_reqwidth())//2}+{self.r.winfo_rooty()+round(140*self.z)}')
+    def ask(self, title, text, yes='OK', no=None):
+        """Message that waits for an answer: True for yes, False for no, Escape or a closed window."""
+        w, e, q = self.dialog(over=True); answer = []; before, self.asking = self.asking, w; f = lambda ev=None: (answer.append(True), w.destroy())
+        tk.Label(w, text=title, wraplength=e(360), justify='left', **{**q, 'font': (BOLD, 13)}).pack(anchor='w'); tk.Label(w, text=text, wraplength=e(360), justify='left', **{**q, 'fg': GREY}).pack(anchor='w', pady=(e(6), e(18)))
+        g = w.buttons = tk.Frame(w, bg=PANEL, width=e(300)); g.pack(fill='x'); tk.Frame(g, bg=PANEL, width=e(300)).pack(); Button(g, yes, f, 'primary').pack(side='right')
+        if no: Button(g, no, w.destroy).pack(side='right', padx=(0, e(6)))
+        w.bind('<Return>', lambda ev: ev.widget is w and f()); w.update_idletasks(); w.grab_set(); self.r.wait_window(w); self.asking = before
+        try:
+            if before and before.winfo_exists(): before.grab_set()
+        except tk.TclError: pass      # the whole app was closed
+        return bool(answer)
     def open_settings(self):
         if self.panel and self.panel.winfo_exists(): self.panel.destroy(); return      # the same button closes it
         w, e, q = self.dialog(); self.panel = w; w.columnconfigure(0, weight=1, minsize=e(250)); w.columnconfigure(1, minsize=e(112)); v = tk.BooleanVar(w, self.settings['check_updates'])
@@ -238,7 +250,7 @@ class App:
         def done(t):
             if t.exception(): traceback.print_exception(t.exception()); return self.show_update(f'The update failed, nothing was changed: {t.exception()}')
             self.found = None; self.update_button.pack_forget(); self.show_update(f"Version {u['version']} is installed. It will be used at the next start.", True)
-            if messagebox.askyesno('Relight', f"Version {u['version']} is installed. Restart now?\n\nUnsaved changes will be lost.", parent=self.r): update.restart(); self.r.destroy()
+            if self.ask('Restart now?', f"Version {u['version']} is installed. Unsaved changes will be lost.", 'Restart', 'Later'): update.restart(); self.r.destroy()
         self.in_background(lambda: update.install(u, lambda v: setattr(self, 'progress', v)), done); tick()
 
     # --- files
@@ -247,6 +259,7 @@ class App:
         c = filedialog.askopenfilename(parent=self.r, title='Open a photo', filetypes=[('Photos', '*.webp *.png *.jpg *.jpeg *.bmp')])
         if c: self.load(c)
     def on_drop(self, c):
+        if self.asking: return
         if self.busy: self.dropped = c      # opened as soon as the current job is done
         else: self.load(c)
     def paste(self):
@@ -255,7 +268,7 @@ class App:
         try: c = ImageGrab.grabclipboard()
         except (OSError, ValueError, NotImplementedError): c = None      # not an image, or held by another program
         if isinstance(c, list): return self.load(c[0]) if c else None
-        if c is None: messagebox.showinfo('Relight', 'There is no image to paste.\n\nCopy an image or an image file first.', parent=self.r); return
+        if c is None: self.ask('Nothing to paste', 'Copy an image or an image file first.'); return
         self.load(np.array(c.convert('RGB'))[..., ::-1].copy())
     def load(self, source, depth=None):
         """source: path of a photo, or a pasted BGR image."""
@@ -276,9 +289,9 @@ class App:
         if not c: return None
         b, e = os.path.splitext(c); b = b if e.lower() in ('.png', '.jpg', '.jpeg') else c
         if self.path_in and any(os.path.normcase(os.path.abspath(b+x)) == os.path.normcase(self.path_in) for x in ('.png', '.jpg')):
-            messagebox.showwarning('Relight', 'This name would replace the original photo. Please choose another one.', parent=self.r); return None
+            self.ask('Choose another name', 'This name would replace the original photo.'); return None
         existing = [os.path.basename(b+x) for x in ('.png', '.jpg') if os.path.exists(b+x)]
-        return b if not existing or messagebox.askyesno('Relight', f"Replace {' and '.join(existing)}?", parent=self.r) else None
+        return b if not existing or self.ask('Replace the existing files?' if len(existing) > 1 else 'Replace the existing file?', ' and '.join(existing), 'Replace', 'Cancel') else None
     def saved(self, b): self.status.set(f'Saved: {os.path.basename(b)}.png and .jpg')
     def save(self):
         double = self.double.get(); b = self.ask_name({'original': 'edited'}.get(self.moment.get(), self.moment.get())+('_x2' if double else ''))
@@ -375,7 +388,7 @@ class App:
     def build_picker(self, parent, e):
         p = tk.Frame(parent, bg=PANEL); self.wheel = self.track(Wheel(p, self.set_color)); self.wheel.pack(pady=(0, e(8))); g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(0, e(10)))
         for i, c in enumerate(QUICK): g.columnconfigure(i, weight=1); b = self.track(Button(g, '', lambda c=c: self.set_color(c), 'dot')); b.swatch = c; b.grid(row=0, column=i)
-        g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(0, e(8))); box = tk.Frame(g, bg='#242424', padx=e(8), pady=e(6), highlightthickness=1, highlightbackground=LINE); box.pack(side='left'); self.code = tk.StringVar(); c = tk.Entry(box, textvariable=self.code, width=8, bg='#242424', fg=TEXT, insertbackground=TEXT, selectbackground=DIM, relief='flat', highlightthickness=0, bd=0, font=(FONT, 10)); c.pack(); c.bind('<Return>', self.type_color); c.bind('<FocusOut>', self.type_color)
+        g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(0, e(8))); self.code = tk.StringVar(); box = Field(g, 8, 10, self.code); box.pack(side='left'); c = box.entry; c.bind('<Return>', self.type_color); c.bind('<FocusOut>', self.type_color, add='+')
         Button(g, 'Done', lambda: self.pick_color(''), 'block').pack(side='right'); self.track(Button(g, 'Original', lambda: self.set_color(None), 'flat')).pack(side='right', padx=(0, e(4))); return p
     def reset_sliders(self):
         for l in SLIDERS.values():
@@ -417,22 +430,22 @@ class App:
     def store_presets(self): self.settings['presets'] = self.presets; update.save_settings(self.settings); self.show_presets_list()
     def preset_menu(self, n, x, y):
         if not self.ready(): return
-        m = tk.Menu(self.r, tearoff=0, bg=PANEL, fg=TEXT, activebackground=LINE, activeforeground=TEXT, bd=0, font=(FONT, 10)); m.add_command(label='Rename', command=lambda: self.name_preset(n)); m.add_command(label='Delete', command=lambda: self.delete_preset(n)); m.tk_popup(x, y)
+        self.menu = popup(self.r, x, y, [('Rename', lambda: self.name_preset(n)), ('Delete', lambda: self.delete_preset(n))])
     def delete_preset(self, n):
-        if not self.ready() or not messagebox.askyesno('Relight', f'Delete the preset "{n}"?', parent=self.r): return
+        if not self.ready() or not self.ask(f'Delete "{n}"?', 'This preset cannot be brought back.', 'Delete', 'Cancel'): return
         if self.preset == n: self.preset = None; self.look.set(self.moment.get())
         self.presets = [q for q in self.presets if q['name'] != n]; self.store_presets()
     def name_preset(self, old=None):
         """Small window to name the current look, or to rename a preset."""
         if not self.ready(): return
         w, e, q = self.dialog(); look = dict(name='', moment=self.moment.get(), light=self.lum, lens=self.lens, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
-        i = self.mini(*self.preset_look(look)); w.preview = ImageTk.PhotoImage(i.resize((e(172), e(134)), Image.LANCZOS), master=w); tk.Label(w, image=w.preview, bd=0).grid(row=0, column=0, rowspan=4, padx=(0, e(20)))
-        tk.Label(w, text='Rename this preset' if old else 'Save this look', **{**q, 'font': (BOLD, 13)}).grid(row=0, column=1, sticky='w'); box = tk.Frame(w, bg='#242424', padx=e(10), pady=e(7), highlightthickness=e(1), highlightbackground=GREY); box.grid(row=1, column=1, sticky='ew', pady=e(8)); name = w.name = tk.Entry(box, width=26, bg='#242424', fg=TEXT, insertbackground=TEXT, selectbackground=DIM, relief='flat', highlightthickness=0, bd=0, font=(FONT, 11)); name.insert(0, old or ''); name.pack(fill='x'); name.focus_set(); name.select_range(0, 'end')
+        i = self.mini(*self.preset_look(look)); k = e(172), e(134); w.preview = smooth(*k, PANEL, lambda o, d: (d.rounded_rectangle((0, 0, 4*k[0]-1, 4*k[1]-1), 4*e(9), fill='white'), o.paste(i.resize(o.size, Image.LANCZOS), mask=o.convert('L').point(lambda v: 255*(v > 128))))); tk.Label(w, image=w.preview, bd=0).grid(row=0, column=0, rowspan=4, padx=(0, e(20)))
+        tk.Label(w, text='Rename this preset' if old else 'Save this look', **{**q, 'font': (BOLD, 13)}).grid(row=0, column=1, sticky='w'); box = Field(w, 26, 11); box.grid(row=1, column=1, sticky='ew', pady=e(8)); name = w.name = w.first = box.entry; name.insert(0, old or ''); name.select_range(0, 'end')
         note = w.note = tk.Label(w, text='Keeps the light, colors, sliders and effects.', **{**q, 'fg': GREY}); note.grid(row=2, column=1, sticky='w')
         def ok(*a):
             n = name.get().strip()[:24]
             if not n: note['text'] = 'Type a name first.'; return
-            if n != old and any(k['name'] == n for k in self.presets) and not messagebox.askyesno('Relight', f'Replace the preset "{n}"?', parent=w): return
+            if n != old and any(k['name'] == n for k in self.presets) and not self.ask(f'Replace "{n}"?', 'A preset already has this name.', 'Replace', 'Cancel'): return
             new = {**look, 'name': n}; at = next((j for j, k in enumerate(self.presets) if k['name'] == (old or n)), len(self.presets)); l = list(self.presets); l[at:at+1] = [new]; self.presets = [k for k in l if k is new or k['name'] != n]
             w.destroy(); self.store_presets(); self.tiles[n].picture = i; self.tiles[n].draw()
             if not old or self.preset == old: self.preset = n; self.look.set('*'+n)
@@ -444,6 +457,7 @@ class App:
     def locate(self, ev): x, y, l, h = self.image_box; return min(1, max(0, (ev.x-x)/l)), min(1, max(0, (ev.y-y)/h))
     def remember(self): self.history = self.history[-19:]+[(self.clean, self.faces, self.eyes)]
     def on_press(self, ev):
+        self.canvas.configure(highlightcolor=BACK)      # the frame around the photo only helps with the keyboard
         self.canvas.focus_set()
         if not self.ready() or self.show_original.get(): return
         self.start = p = self.locate(ev); o = self.tool.get()

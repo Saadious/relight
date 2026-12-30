@@ -7,6 +7,10 @@ FONT, MEDIUM, BOLD = 'Bricolage Grotesque', 'Bricolage Grotesque Medium', 'Brico
 for p in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fonts', '*.ttf')): ctypes.windll.gdi32.AddFontResourceExW(p, 0x10, 0)      # for this program only, nothing is installed
 S = 4      # supersampling factor
 
+def frame_style(w, *l):
+    """Frame drawn by Windows 11 (Windows 10 ignores it). 33, 2: round corners; 34: border color; 35: title bar color."""
+    for n, v in l or ((33, 2), (34, 0x5a5a5a)): ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(w.wm_frame(), 16)), n, ctypes.byref(ctypes.c_int(v)), 4)
+
 def smooth(w, h, background, f):
     i = Image.new('RGB', (w*S, h*S), background); f(i, ImageDraw.Draw(i)); return ImageTk.PhotoImage(i.resize((w, h), Image.LANCZOS))
 
@@ -28,6 +32,7 @@ def icon(d, name, x, y, k, c):
     elif name == 'presets': [d.rounded_rectangle(P((x, y), (x+5.6, y+5.6)), 1.4*k, outline=c, width=t) for x in (2.6, 9.8) for y in (2.6, 9.8)]
     elif name == 'plus': segment((9, 4), (9, 14)); segment((4, 9), (14, 9))
     elif name == 'minus': segment((4, 9), (14, 9))
+    elif name == 'check': segment((3.5, 9.5), (7.5, 13.5), (14.5, 5))
     elif name == 'close': segment((5, 5), (13, 13)); segment((5, 13), (13, 5))
     elif name == 'eraser': segment((6.5, 15.5), (2.5, 11.5), (10.5, 3.5), (15.5, 8.5), (8.5, 15.5)); segment((6.5, 7.5), (11.5, 12.5)); segment((6, 15.5), (16, 15.5))
 
@@ -53,10 +58,10 @@ class Base(tk.Canvas):
         if self.focus_get() == self: d.rounded_rectangle((0, 0, w*S-1, h*S-1), r, outline=FOCUS, width=round(2*self.z*S))
 
 class Button(Base):
-    """kind: flat, toggle, switch (label on the left, switch at the right edge), primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
+    """kind: flat, toggle, switch (label on the left, switch at the right edge), row (line of a menu), primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
     def __init__(self, parent, label, action, kind='flat', var=None, value=True, icon=None):
         self.label_font = tkfont.Font(parent, family=BOLD if kind in ('primary', 'section') else FONT if kind in ('tool', 'color', 'link') else MEDIUM, size=9 if kind == 'tool' else 11 if kind == 'section' else 10); z = parent.winfo_fpixels('1i')/96; l = self.label_font.measure(label)/z
-        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 37), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), switch=(l+60, 36), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
+        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 37), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), switch=(l+60, 36), row=(l+56, 32), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
         self.label, self.action, self.kind, self.var, self.value, self.icon, self.picture, self.swatch = label, action, kind, var, value, icon, None, PANEL
         if var is not None: n = var.trace_add('write', lambda *a: self.draw()); self.bind('<Destroy>', lambda e: var.trace_remove('write', n))
         for e, v in (('<Enter>', True), ('<Leave>', False)): self.bind(e, lambda ev, v=v: (setattr(self, 'hover', v), self.draw()))
@@ -91,12 +96,40 @@ class Button(Base):
             elif g in ('toggle', 'switch'):      # small switch, so that on and off cannot be mistaken
                 if hover and g == 'toggle': d.rounded_rectangle(full, r, fill=RAISED)
                 a, b = 12*k if g == 'toggle' else W-31*k, H/2-8*k; d.rounded_rectangle((a, b, a+28*k, b+16*k), 8*k, fill=TEXT if selected else GREY if hover else DIM); x = a+(12 if selected else 0)*k; d.ellipse((x+2.5*k, b+2.5*k, x+13.5*k, b+13.5*k), fill=PANEL)
+            elif g == 'row':
+                if hover: d.rounded_rectangle(full, 6*k, fill=LINE)
+                if selected: icon(d, 'check', W-26*k, H/2-8*k, .9*k, c)
             elif g != 'link' and (selected or g == 'block' or hover): d.rounded_rectangle(full, r, fill=LINE if g == 'block' and hover else RAISED)
             if self.icon: icon(d, self.icon, W/2-9*k*1.15, H/2-9*k*1.15 if g == 'icon' else 8*k, 1.15*k, c)
             self.focus_ring(d, w, h, r)
         self.im = smooth(w, h, self['bg'], f); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
-        x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'toggle': (48*z, h/2, 'w'), 'link': (0, h/2, 'w'), 'switch': (2*z, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
+        x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'toggle': (48*z, h/2, 'w'), 'link': (0, h/2, 'w'), 'switch': (2*z, h/2, 'w'), 'row': (12*z, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
         if g not in ('icon', 'dot'): self.create_text(x, y, text=text, font=self.label_font, fill=c, anchor=a)
+
+class Field(tk.Canvas):
+    """Text field with round corners; the text itself is in entry."""
+    def __init__(self, parent, chars, size, var=None):
+        self.z = z = parent.winfo_fpixels('1i')/96; super().__init__(parent, bg=parent['bg'], highlightthickness=0); c = '#242424'
+        self.entry = e = tk.Entry(self, textvariable=var, width=chars, bg=c, fg=TEXT, insertbackground=TEXT, selectbackground=DIM, relief='flat', highlightthickness=0, bd=0, font=(FONT, size)); self.configure(width=e.winfo_reqwidth()+round(22*z), height=round(36*z)); self.bind('<Configure>', self.draw)
+        for n in ('<FocusIn>', '<FocusOut>'): e.bind(n, self.draw)
+    def draw(self, ev=None):
+        w, h, k = self.winfo_width(), self.winfo_height(), self.z*S; self.im = smooth(w, h, self['bg'], lambda i, d: d.rounded_rectangle((0, 0, w*S-1, h*S-1), 9*k, fill='#242424', outline=GREY if self.focus_get() == self.entry else LINE, width=round(1.2*k)))
+        self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw'); self.create_window(round(11*self.z), h//2, window=self.entry, anchor='w', width=w-round(22*self.z))
+
+def popup(parent, x, y, items, chosen=None):
+    """Menu at the screen position (x, y), kept inside the main window. items: (label, action)."""
+    r = parent.winfo_toplevel(); w = tk.Toplevel(r, bg=RAISED); z = parent.winfo_fpixels('1i')/96; w.configure(padx=round(5*z), pady=round(5*z)); w.withdraw(); w.overrideredirect(True); w.transient(r); v = tk.StringVar(w, chosen or '')
+    def close(): w.destroy(); (r.focus_lastfor() or r).focus_force()
+    rows = w.rows = [Button(w, n, lambda f=f: (close(), f()), 'row', v, n) for n, f in items]; at = [next((i for i, (n, f) in enumerate(items) if n == chosen), -1)]
+    for b in rows: b.configure(takefocus=0, cursor='hand2'); b.pack(fill='x')
+    def move(s):
+        at[0] = (max(at[0], 0 if s < 0 else -1)+s) % len(rows)
+        for i, b in enumerate(rows): b.hover = i == at[0]; b.draw()
+    def click(ev):
+        if not (0 <= ev.x_root-w.winfo_rootx() < w.winfo_width() and 0 <= ev.y_root-w.winfo_rooty() < w.winfo_height()): close()
+    w.bind('<Up>', lambda ev: move(-1)); w.bind('<Down>', lambda ev: move(1)); w.bind('<Return>', lambda ev: at[0] >= 0 and rows[at[0]].trigger()); w.bind('<Escape>', lambda ev: close()); w.bind('<Button>', click); w.bind('<FocusOut>', lambda ev: ev.widget is w and w.destroy())
+    w.update_idletasks(); a, b = r.winfo_rootx(), r.winfo_rooty(); x, y = max(a, min(x, a+r.winfo_width()-w.winfo_reqwidth())), max(b, min(y, b+r.winfo_height()-w.winfo_reqheight()))
+    w.geometry(f'+{round(x)}+{round(y)}'); w.deiconify(); w.lift(); frame_style(w); w.focus_force(); w.grab_set(); return w
 
 class Wheel(Base):
     """Color wheel: the angle is the hue, the distance to the center the saturation. No brightness: the strength of the light sets it."""
@@ -137,9 +170,7 @@ class Slider(Base):
     def grab(self, e):
         x = self.label_font.measure(self.label)
         if self.style and not self.disabled and e.y <= 20*self.z and x < e.x < x+self.style_font.measure(self.style.get())+34*self.z:
-            m = tk.Menu(self, tearoff=0, bg=RAISED, fg=TEXT, activebackground=TEXT, activeforeground=PANEL, bd=0, activeborderwidth=round(3*self.z), font=self.style_font)
-            for n in self.styles: m.add_command(label='  '+n+'  ', command=lambda n=n: self.choose(n))
-            self.menu = m; m.tk_popup(self.winfo_rootx()+x, self.winfo_rooty()+round(20*self.z)); return
+            self.grabbed = False; self.menu = popup(self, self.winfo_rootx()+x, self.winfo_rooty()+round(20*self.z), [(n, lambda n=n: self.choose(n)) for n in self.styles], self.style.get()); return
         self.grabbed = e.y > 20*self.z; self.drag(e)      # clicking the label changes nothing
     def drag(self, e):
         r = 8*self.z
