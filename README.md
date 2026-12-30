@@ -14,7 +14,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 
 - **Six moments:** Dawn, Midday, Golden hour, Sunset, Blue hour, Night.
 - **Movable light:** drag it anywhere on the photo.
-- **Second light:** switch it on and place it where you want, for example pink on the left and blue on the right.
+- **Second light:** switch it on and place it where you want, in front of the character or behind, for example pink on the left and blue on the right.
 - **Light:** main color, fill color, strength, side or front, shadow softness and darkness.
 - **Cast shadow:** blinds, a window, leaves or a grid between the light and the scene. The shadow follows the shape of the face, the clothes and the background, and moves with the light.
 - **Background:** brightness, blur, haze.

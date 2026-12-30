@@ -120,9 +120,10 @@ def move_light(p, x, y):
     """Moment whose light is placed at (x, y), as fractions of the image."""
     (_, c, f) = p['key']; return {**p, 'key': ((2*x-1, 2*y-1, .62), c, f), 'center': (x, y)}
 
-def second_light(p, x, y):
-    """Moment whose fill is a real light placed at (x, y): as strong as the main one, with its own shadows, rim and glow on the background."""
-    _, c, _ = p['sky']; return {**p, 'sky': ((2*x-1, 2*y-1, .62), tuple(np.multiply(c, 1.2/max(c))), 1.1*p['key'][2]), 'second': (x, y)}
+def second_light(p, x, y, behind=False):
+    """Moment whose fill is a real light placed at (x, y): as strong as the main one, with its own shadows, rim and glow on the background.
+    behind: it is behind the characters, and only reaches their outlines and what is around them."""
+    _, c, _ = p['sky']; return {**p, 'behind': behind, 'sky': ((2*x-1, 2*y-1, -.45 if behind else .62), tuple(np.multiply(c, 1.2/max(c))), 1.1*p['key'][2]), 'second': (x, y)}
 
 def tint(p, key=None, sky=None):
     """Moment whose light (key) or fill (sky) takes another RGB color; only the hue counts, the background and the face follow."""
@@ -215,6 +216,13 @@ class Scene:
         if style == 'Two colors': f = np.array(p['sky'][1]); return w*(np.clip(.1+1.3*side, 0, 1)[..., None]*C+np.clip(.1-1.3*side, 0, 1)[..., None]*bvr(*f/max(f.max(), 1e-3)))
         return w*lit(side)*C
 
+    def back_light(self, place, C, strength):
+        """Light behind the characters: a halo around it that they hide, and a bright line on the outlines, on its side; all around when it is right behind them."""
+        x, y = place; e, a = self.e, self.a; u, v = min(((x-q[0], y-q[1]) for q in self.faces), key=lambda d: np.hypot(*d)); far = min(1, np.hypot(u, v)/.35); n = np.hypot(u, v)+1e-3
+        w = st(self.h-blur(self.h, 11*e*max(self.scale, .6)), 14*e, 130*e)*a; side = 1.04*(self.n[..., 0]*u+self.n[..., 1]*v)/n
+        H, W = a.shape; d = np.hypot((self.X-x)*W, (self.Y-y)*H)/min(H, W)
+        return np.clip(((w*1.15*(1-far+far*np.clip(.1+1.3*side, 0, 1))+(1-a)*(.42*np.exp(-(d/.42)**2)+.22*np.exp(-(d/.13)**2)))*strength)[..., None]*C, 0, .95)
+
     def shafts(self, x, y, d, angle, style):
         """The lit air is smeared away from the light, and cut by the character."""
         H, W = d.shape; h, w = H//2, W//2; small = lambda q: cv2.resize(q, (w, h), interpolation=cv2.INTER_AREA); smooth, lo, hi, base, more = {'Soft': (3.2, .40, .62, .6, .55), 'Beams': (2.4, .42, .60, .35, .95), 'Fine': (.8, .35, .75, .35, .95)}[style]
@@ -288,9 +296,9 @@ class Scene:
         if blur_amount:
             w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
             q = (w*self.far)[..., None]; f = f*(1-q)+g*q
-        cx, cy = p['center']; glow_at = lambda x, y: np.exp(-((self.X-x)/.62)**2-((self.Y-y)/.50)**2); near = glow_at(cx, cy); second = p.get('second')
+        cx, cy = p['center']; glow_at = lambda x, y: np.exp(-((self.X-x)/.62)**2-((self.Y-y)/.50)**2); near = glow_at(cx, cy); second, behind = p.get('second'), p.get('behind')
         if p.get('relight', True):
-            vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1-min(1, p['opacity']*darkness)*self.shadow(s, p['reach'], p['soft']*softness)*(1-.45*v) if second else 1-.45*self.shadow(s, 170, 14)
+            vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1 if behind else 1-min(1, p['opacity']*darkness)*self.shadow(s, p['reach'], p['soft']*softness)*(1-.45*v) if second else 1-.45*self.shadow(s, 170, 14)
             if cast: c = 1-cast*self.cast(k, styles.get('cast', STYLES['cast'][0]), softness); vk = vk*c; c = c[..., None]
             nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
             lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
@@ -307,7 +315,8 @@ class Scene:
                 r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
             rim = self.outline*a*nk*vk*(1-.5*v)
             r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
-            if second: r = screen(r, np.clip((self.outline*a*ns*vs*(1-.5*v))[..., None]*bvr(*cs)*1.1*fs, 0, .95))
+            if behind: r = screen(r, self.back_light(second, bvr(*cs)/max(cs), min(1.6, fs)))
+            elif second: r = screen(r, np.clip((self.outline*a*ns*vs*(1-.5*v))[..., None]*bvr(*cs)*1.1*fs, 0, .95))
         else: r = f*(a+backdrop*(1-a))[..., None]
         qb, cb = p['haze']; b = haze*(qb*(.35+.65*near)*(1-.72*a)+.6*self.far*(1-a))
         r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))

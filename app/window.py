@@ -63,7 +63,7 @@ def clean_presets(l):
             if q['moment'] not in LOOKS or not q['name'].strip(): continue
             light, second, lens = (None if v is None else tuple(min(1, max(0, float(u))) for u in v) for v in (q.get('light'), q.get('second'), q.get('lens'))); assert all(v is None or len(v) == 2 for v in (light, second, lens))
             tints = {n: tuple(min(255, max(0, int(v))) for v in c) for n, c in q.get('tints', {}).items() if n in ('key', 'sky')}; assert all(len(c) == 3 for c in tints.values())
-            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, second=second, lens=lens, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}, styles={n: v for n, v in q.get('styles', {}).items() if v in engine.STYLES.get(n, ())}))
+            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, second=second, behind=q.get('behind') is True, lens=lens, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}, styles={n: v for n, v in q.get('styles', {}).items() if v in engine.STYLES.get(n, ())}))
         except (AssertionError, AttributeError, KeyError, TypeError, ValueError): pass
     return out
 
@@ -106,7 +106,7 @@ class App:
             if name == 'Light':
                 k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(8))); k.columnconfigure((0, 1), weight=1, uniform='x')
                 for i, (n, x) in enumerate(dict(key='Main color', sky='Fill color').items()): b = self.swatches[n] = self.track(Button(k, x, self.click_color, 'color', self.coloring, n)); b.grid(row=0, column=i, sticky='w')
-                self.picker = self.build_picker(g, e); g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x', pady=(0, e(4))); self.two = tk.BooleanVar(); self.track(Button(g, 'Second light', self.toggle_second, 'switch', self.two)).pack(fill='x', pady=(0, e(6)))
+                self.picker = self.build_picker(g, e); g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x', pady=(0, e(4))); self.two, self.behind = tk.BooleanVar(), tk.BooleanVar(); k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(6))); self.track(Button(k, 'Second light', self.toggle_second, 'switch', self.two)).pack(side='left'); self.behind_switch = self.track(Button(k, 'Behind', self.toggle_behind, 'switch', self.behind)); self.behind_switch.pack(side='right')
             for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))).pack(fill='x', pady=(0, e(3 if name in ('Light', 'Lens') else 8)))
         self.follow = self.track(Button(self.pages['Lens'], 'Follow light', self.follow_light, 'link')); self.pick_tab(); self.show_colors()
         # photo
@@ -125,7 +125,8 @@ class App:
     def refresh_state(self):
         for w in self.cmd: w.state([] if self.ready() else ['disabled'])
         for w in self.open_buttons: w.state(['disabled'] if self.busy else [])
-        if self.moment.get() == 'original': [w.state(['disabled']) for w in self.sliders.winfo_children()]      # they would change nothing
+        if not self.second: self.behind_switch.state(['disabled'])
+        if self.moment.get() == 'original': [w.state(['disabled']) for w in self.cmd if str(w).startswith(str(self.sliders))]      # they would change nothing
     def show_error(self, e):
         traceback.print_exception(e)
         if not self.failing: self.failing = True; self.r.after_idle(lambda: (self.ask('Something went wrong', str(e) or type(e).__name__), setattr(self, 'failing', False)))      # one at a time, and the work in progress can finish
@@ -185,9 +186,9 @@ class App:
             self.rendered = t.result(); self.draw()
             if size != self.image_box[2:]: self.refine()      # the window changed meanwhile
         self.wait_for(self.fine_pool.submit(f), done)
-    def light_setup(self): return self.place_lights(self.moment.get(), self.tints, self.lum, self.second)
-    def place_lights(self, moment, tints, light, second):
-        p = engine.tint(engine.M[moment], **tints); p = p if light is None else engine.move_light(p, *light); return p if second is None else engine.second_light(p, *second)
+    def light_setup(self): return self.place_lights(self.moment.get(), self.tints, self.lum, self.second, self.behind.get())
+    def place_lights(self, moment, tints, light, second, behind):
+        p = engine.tint(engine.M[moment], **tints); p = p if light is None else engine.move_light(p, *light); return p if second is None else engine.second_light(p, *second, behind)
     def scene_setup(self): return self.val['threshold'].get(), self.faces, self.eyes      # no face: the engine guesses one
     def values(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
     def render_options(self): return {**self.values(), 'styles': {n: v.get() for n, v in self.styles.items()}, 'source': self.lens}
@@ -354,8 +355,9 @@ class App:
         """Is the point on the photo the one of the lens effects? Only while their section is open and one of them is used."""
         return self.open_tab == 'Lens' and any(self.val[n].get() for n in ('flare', 'streak', 'rays'))
     def light_off(self): return self.moment.get() == 'original' and not self.on_lens()      # nothing to drag on the photo
-    def hint(self): o = self.tool.get(); return '' if self.im is None else TOOLS[o][1] if o != 'light' else 'Drag the lens effect.' if self.on_lens() else 'The light is not changed.' if self.light_off() else 'Drag both lights. The small one has the fill color.' if self.second else TOOLS[o][1]
-    def set_second(self, p): self.second = p; self.two.set(p is not None); self.moving = 'second' if p else 'lum'
+    def hint(self): o = self.tool.get(); return '' if self.im is None else TOOLS[o][1] if o != 'light' else 'Drag the lens effect.' if self.on_lens() else 'The light is not changed.' if self.light_off() else 'The small light is behind the character.' if self.second and self.behind.get() else 'Drag both lights. The small one has the fill color.' if self.second else TOOLS[o][1]
+    def set_second(self, p, behind=False): self.second = p; self.two.set(p is not None); self.behind.set(behind and p is not None); self.moving = 'second' if p else 'lum'; self.refresh_state()
+    def toggle_behind(self): self.show_hint(); self.request_render()
     def toggle_second(self):
         x, y = self.light_position(); self.set_second((1-x if abs(x-.5) > .1 else .95, y) if self.two.get() else None); self.show_hint(); self.request_render(); self.draw()      # opposite the first one
     def follow_light(self): self.lens = None; self.request_render(); self.show_hint()
@@ -428,9 +430,9 @@ class App:
         self.lay_out([*self.tiles.values(), self.track(Button(self.shelf, 'Save this look', self.name_preset, 'add'))])
         for b in self.shelf.winfo_children(): b.state([] if self.ready() else ['disabled'])
     def preset_look(self, q):
-        return self.place_lights(q['moment'], q['tints'], q['light'], q['second']), {**q['values'], 'styles': q['styles'], 'source': q['lens']}
+        return self.place_lights(q['moment'], q['tints'], q['light'], q['second'], q['behind']), {**q['values'], 'styles': q['styles'], 'source': q['lens']}
     def use_preset(self, q):
-        self.reset_sliders(); self.preset = q['name']; self.moment.set(q['moment']); self.lum = q['light']; self.set_second(q['second']); self.lens = q['lens']; self.tints = dict(q['tints'])
+        self.reset_sliders(); self.preset = q['name']; self.moment.set(q['moment']); self.lum = q['light']; self.set_second(q['second'], q['behind']); self.lens = q['lens']; self.tints = dict(q['tints'])
         for n, v in q['values'].items(): self.val[n].set(v)
         for n, v in q['styles'].items(): self.styles[n].set(v)
         self.show_colors(); self.refresh_state(); self.request_render()
@@ -445,7 +447,7 @@ class App:
     def name_preset(self, old=None):
         """Small window to name the current look, or to rename a preset."""
         if not self.ready(): return
-        w, e, q = self.dialog(); look = dict(name='', moment=self.moment.get(), light=self.lum, second=self.second, lens=self.lens, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
+        w, e, q = self.dialog(); look = dict(name='', moment=self.moment.get(), light=self.lum, second=self.second, behind=self.behind.get(), lens=self.lens, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
         i = self.mini(*self.preset_look(look)); k = e(172), e(134); w.preview = smooth(*k, PANEL, lambda o, d: (d.rounded_rectangle((0, 0, 4*k[0]-1, 4*k[1]-1), 4*e(9), fill='white'), o.paste(i.resize(o.size, Image.LANCZOS), mask=o.convert('L').point(lambda v: 255*(v > 128))))); tk.Label(w, image=w.preview, bd=0).grid(row=0, column=0, rowspan=4, padx=(0, e(20)))
         tk.Label(w, text='Rename this preset' if old else 'Save this look', **{**q, 'font': (BOLD, 13)}).grid(row=0, column=1, sticky='w'); box = Field(w, 26, 11); box.grid(row=1, column=1, sticky='ew', pady=e(8)); name = w.name = w.first = box.entry; name.insert(0, old or ''); name.select_range(0, 'end')
         note = w.note = tk.Label(w, text='Keeps the light, colors, sliders and effects.', **{**q, 'fg': GREY}); note.grid(row=2, column=1, sticky='w')
