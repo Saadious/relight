@@ -67,7 +67,8 @@ def clean_presets(l):
             if q['moment'] not in LOOKS or not q['name'].strip(): continue
             light, second, lens = (None if v is None else tuple(min(1, max(0, float(u))) for u in v) for v in (q.get('light'), q.get('second'), q.get('lens'))); assert all(v is None or len(v) == 2 for v in (light, second, lens))
             tints = {n: tuple(min(255, max(0, int(v))) for v in c) for n, c in q.get('tints', {}).items() if n in ('key', 'sky')}; assert all(len(c) == 3 for c in tints.values())
-            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, second=second, behind=q.get('behind') is True, lens=lens, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}, styles={n: v for n, v in q.get('styles', {}).items() if v in engine.STYLES.get(n, ())}))
+            lines = {s: tuple((bool(f), tuple((min(1.9, max(-1.9, float(x))), min(1.9, max(-1.9, float(y)))) for x, y in p[:400])) for f, p in q.get('lines', {}).get(s, [])[:80] if p) for s in ('', '2')}
+            out.append(dict(name=q['name'].strip()[:24], moment=q['moment'], light=light, second=second, behind=q.get('behind') is True, lens=lens, lines=lines, tints=tints, values={n: min(limits[n][1], max(limits[n][0], float(v))) for n, v in q.get('values', {}).items() if n in limits}, styles={n: v for n, v in q.get('styles', {}).items() if v in engine.STYLES.get(n, ())}))
         except (AssertionError, AttributeError, KeyError, TypeError, ValueError): pass
     return out
 
@@ -76,7 +77,7 @@ QUICK = ((255, 147, 41), (255, 197, 143), (255, 255, 255), (150, 190, 255), (40,
 class App:
     def __init__(self, root):
         self.r = root; self.pool, self.fine_pool = ThreadPoolExecutor(1), ThreadPoolExecutor(1); self.fine = self.fine_key = self.timer = None; self.request = 0; self.refining = False; self.lens = self.second = None; self.moving = 'lum'; self.im = self.rendered = self.scene = self.key = self.lum = self.draft_face = self.stroke = None
-        self.shadow = None; self.failing = False; self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
+        self.shadow = None; self.lines = {'': (), '2': ()}; self.failing = False; self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
         self.z = z = root.winfo_fpixels('1i')/96; e = lambda v: round(v*z); q = lambda s, *f: dict(bg=s['bg'], fg=f[0] if f else TEXT, font=(FONT, 10), padx=0, bd=0)
         self.incoming = self.shown = self.mini = self.preset = None; self.step = 0; self.rings = {}; self.settings = update.load_settings(); self.presets = clean_presets(self.settings['presets'])
         root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(738), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
@@ -110,7 +111,7 @@ class App:
             if name == 'Light':
                 k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(8))); k.columnconfigure((0, 1), weight=1, uniform='x')
                 for i, (n, x) in enumerate(dict(key='Main color', sky='Fill color').items()): b = self.swatches[n] = self.track(Button(k, x, self.click_color, 'color', self.coloring, n)); b.grid(row=0, column=i, sticky='w')
-                self.picker = self.build_picker(g, e); self.shapes = {s: tk.StringVar(value='None') for s in ('', '2')}; self.shadow_panels = {s: self.build_shadow(g, e, s) for s in self.shapes}; self.shadow_buttons = {}; g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x', pady=(0, e(4))); self.two, self.behind = tk.BooleanVar(), tk.BooleanVar(); k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(6))); self.editing = tk.StringVar(value='lum')
+                self.picker = self.build_picker(g, e); self.pen = tk.StringVar(value='Draw'); self.shapes = {s: tk.StringVar(value='None') for s in ('', '2')}; self.shadow_panels = {s: self.build_shadow(g, e, s) for s in self.shapes}; self.shadow_buttons = {}; g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x', pady=(0, e(4))); self.two, self.behind = tk.BooleanVar(), tk.BooleanVar(); k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(6))); self.editing = tk.StringVar(value='lum')
                 self.light_tabs = {n: self.track(Button(k, t, self.pick_light, 'flat', self.editing, n)) for n, t in dict(lum='Main light', second='Second light').items()}; [b.pack(side='left') for b in self.light_tabs.values()]; self.second_switch = self.track(Button(k, '', self.toggle_second, 'switch', self.two)); self.second_switch.configure(width=e(36)); self.second_switch.pack(side='right')
                 self.light_pages = {n: tk.Frame(g, bg=PANEL) for n in ('lum', 'second')}; g = self.light_pages['second']; self.behind_switch = self.track(Button(g, 'Behind the character', self.toggle_behind, 'switch', self.behind)); self.behind_switch.pack(fill='x', pady=(0, e(4))); self.second_sliders = [self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))) for x, n, a, b, v in SECOND]; self.second_sliders.append(self.shadow_button(g, '2')); [s.pack(fill='x', pady=(0, e(3))) for s in self.second_sliders]; g = self.light_pages['lum']; self.edit('lum')
             for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))).pack(fill='x', pady=(0, e(3 if name in ('Light', 'Lens') else 8)))
@@ -121,7 +122,7 @@ class App:
         self.start_buttons = Button(c, 'Choose a photo', self.open_dialog, 'primary'), Button(c, 'Paste, Ctrl+V', self.paste, 'block')
         c.bind('<Configure>', lambda e: (self.draw(), self.refine())); c.bind('<Button-1>', self.on_press); c.bind('<B1-Motion>', self.on_drag); c.bind('<ButtonRelease-1>', self.on_release)
         for t, d in dict(Left=(-.03, 0), Right=(.03, 0), Up=(0, -.03), Down=(0, .03)).items(): c.bind(f'<{t}>', lambda e, d=d: self.on_arrow(*d))
-        root.bind('<Control-o>', lambda e: self.open_dialog()); root.bind('<Control-v>', lambda e: isinstance(e.widget, tk.Entry) or self.paste()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: isinstance(e.widget, tk.Entry) or self.ready() and self.undo())
+        root.bind('<Control-o>', lambda e: self.open_dialog()); root.bind('<Control-v>', lambda e: isinstance(e.widget, tk.Entry) or self.paste()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: isinstance(e.widget, tk.Entry) or self.ready() and (self.undo_line() if self.on_drawing() else self.undo()))
         self.refresh_state(); self.dropped = None; accept_drops(root, self.on_drop)
         dark_title_bar(root); frame_style(root, (35, 0x2c2c2c)); root.bind('<Configure>', lambda ev: self.place_cards()); root.bind('<Tab>', lambda ev: self.canvas.configure(highlightcolor=LINE)); root.bind('<FocusIn>', lambda ev: self.asking and self.asking.winfo_exists() and self.asking.focus_force())
         if self.settings['check_updates']: self.check_updates(quiet=True)
@@ -199,7 +200,7 @@ class App:
         p = engine.tint(engine.M[moment], **tints); p = p if light is None else engine.move_light(p, *light); return p if second is None else engine.second_light(p, *second, behind)
     def scene_setup(self): return self.val['threshold'].get(), self.faces, self.eyes      # no face: the engine guesses one
     def values(self): return {n: self.val[n].get() for n in self.val if n != 'threshold'}
-    def render_options(self): return {**self.values(), 'styles': {n: v.get() for n, v in self.styles.items()}, 'source': self.lens}
+    def render_options(self): return {**self.values(), 'styles': {n: v.get() for n, v in self.styles.items()}, 'source': self.lens, 'drawing': self.lines[''], 'drawing2': self.lines['2']}
 
     # --- settings and updates
     def in_background(self, f, done):
@@ -336,7 +337,8 @@ class App:
         self.picture = ImageTk.PhotoImage(Image.fromarray(cv2.resize(i, (lw, lh), interpolation=cv2.INTER_AREA if lw < i.shape[1] else cv2.INTER_CUBIC)[..., ::-1]), master=self.r); c.create_image(ox, oy, image=self.picture, anchor='nw')
         if self.show_original.get(): return
         disc = lambda x, y, a, b, **o: c.create_oval(ox+(x-a)*lw, oy+(y-b)*lh, ox+(x+a)*lw, oy+(y+b)*lh, **o); o = self.tool.get(); u = 1/lw, 1/lh
-        c.configure(cursor='fleur' if self.on_shadow() else '')
+        c.configure(cursor='pencil' if self.on_drawing() else 'fleur' if self.on_shadow() else '')
+        if o == 'light' and self.stroke and self.on_drawing(): c.create_line(*sum([(ox+x*lw, oy+y*lh) for x, y in self.stroke+self.stroke[-1:]], ()), fill='#1d1820', width=max(2, .04*min(lw, lh)*self.val['cast_size'+self.shadow].get()), capstyle='round', joinstyle='round')
         if o == 'light' and (self.light_off() or self.on_shadow()): return
         if o == 'light':
             x, y = self.light_position(); t = round(26*self.z)
@@ -364,7 +366,7 @@ class App:
         """Is the point on the photo the one of the lens effects? Only while their section is open and one of them is used."""
         return self.open_tab == 'Lens' and any(self.val[n].get() for n in ('flare', 'streak', 'rays'))
     def light_off(self): return self.moment.get() == 'original' and not self.on_lens()      # nothing to drag on the photo
-    def hint(self): o = self.tool.get(); return '' if self.im is None else TOOLS[o][1] if o != 'light' else 'Drag the lens effect.' if self.on_lens() else 'The light is not changed.' if self.light_off() else 'Drag across the photo to move the shadow.' if self.on_shadow() else 'The small light is behind the character.' if self.second and self.behind.get() else 'Drag both lights. The small one has the fill color.' if self.second else TOOLS[o][1]
+    def hint(self): o = self.tool.get(); return '' if self.im is None else TOOLS[o][1] if o != 'light' else 'Drag the lens effect.' if self.on_lens() else 'The light is not changed.' if self.light_off() else 'Draw on the photo. A closed shape is filled.' if self.on_drawing() else 'Drag across the photo to move the shadow.' if self.on_shadow() else 'The small light is behind the character.' if self.second and self.behind.get() else 'Drag both lights. The small one has the fill color.' if self.second else TOOLS[o][1]
     def set_second(self, p, behind=False): self.second = p; self.two.set(p is not None); self.behind.set(behind and p is not None); self.edit('lum'); self.refresh_state()
     def edit(self, n):
         """Choose the light that the sliders and the arrow keys change."""
@@ -421,26 +423,33 @@ class App:
     def shadow_button(self, parent, s): self.shadow_buttons[s] = b = self.track(Button(parent, 'Cast shadow', lambda: self.open_shadow(s), 'nav')); [v.trace_add('write', lambda *a: self.show_shape(s)) for v in (self.val['cast'+s], self.styles['cast'+s])]; self.show_shape(s); return b
     def build_shadow(self, parent, e, s):
         p = tk.Frame(parent, bg=PANEL); g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(0, e(6))); p.tiles = {}
-        for i, n in enumerate(('None', *engine.STYLES['cast'])): b = p.tiles[n] = self.track(Button(g, n, lambda: self.pick_shape(s), 'thumb', self.shapes[s], n)); b.configure(width=e(79), height=e(54)); b.grid(row=i//3, column=i % 3, padx=(0, e(6) if i % 3 < 2 else 0), pady=(0, e(6)))
+        for i, n in enumerate(engine.STYLES['cast']): b = p.tiles[n] = self.track(Button(g, n, lambda: self.pick_shape(s), 'thumb', self.shapes[s], n)); b.configure(width=e(79), height=e(54)); b.grid(row=i//3, column=i % 3, padx=(0, e(6) if i % 3 < 2 else 0), pady=(0, e(6)))
         for x, n, a, b, v in SHADOW: self.track(Slider(p, x, self.val[n+s], a, b, v, self.request_render)).pack(fill='x', pady=(0, e(3)))
-        self.track(Button(p, 'Back to center', lambda: self.move_shadow(0, 0), 'link')).pack(side='left'); Button(p, 'Done', lambda: self.open_shadow(None), 'block').pack(side='right'); return p
+        Button(p, 'Done', lambda: self.open_shadow(None), 'block').pack(side='right'); p.usual, p.draw = tk.Frame(p, bg=PANEL), tk.Frame(p, bg=PANEL)      # the second one is for a drawing
+        self.track(Button(p.usual, 'Center', lambda: self.move_shadow(0, 0), 'link')).pack(side='left', padx=(0, e(10))); self.track(Button(p.usual, 'Remove', lambda: (self.val['cast'+s].set(0), self.request_render()), 'link')).pack(side='left')
+        for n in ('Draw', 'Move'): self.track(Button(p.draw, n, lambda: (self.show_hint(), self.draw()), 'flat', self.pen, n)).pack(side='left')
+        self.track(Button(p.draw, 'Undo', self.undo_line, 'link')).pack(side='left', padx=(e(8), 0)); return p
     def open_shadow(self, s):
         self.shadow = s; self.show_panel()
         if s is None or not self.ready(): return
         for n, b in self.shadow_panels[s].tiles.items():
-            if b.picture is None: m = np.zeros((108, 158, 1)) if n == 'None' else cv2.resize(engine.stencil(n)[200:883, :], (158, 108), interpolation=cv2.INTER_AREA)[..., None]; b.picture = Image.fromarray(((1-m)*(222, 184, 138)+m*(62, 50, 46)).astype(np.uint8)); b.draw()
-    def show_shape(self, s): n = self.styles['cast'+s].get() if self.val['cast'+s].get() else 'None'; self.shapes[s].set(n); b = self.shadow_buttons[s]; b.note = 'Off' if n == 'None' else n; b.draw()
+            if b.picture is None: m = cv2.resize(engine.stencil(n)[200:883, :] if n != 'Drawing' else engine.stencil((engine.smooth_line([(.045*t*np.cos(t)-.05, .03*t*np.sin(t)-.12) for t in np.linspace(1, 14, 90)]),))[512:1024, 384:1152], (158, 108), interpolation=cv2.INTER_AREA)[..., None]; b.picture = Image.fromarray(((1-m)*(222, 184, 138)+m*(62, 50, 46)).astype(np.uint8)); b.draw()
+    def show_shape(self, s): n = self.styles['cast'+s].get() if self.val['cast'+s].get() else 'None'; self.shapes[s].set(n); b = self.shadow_buttons[s]; b.note = 'Off' if n == 'None' else n; b.draw(); p = self.shadow_panels[s]; a, b = (p.draw, p.usual) if n == 'Drawing' else (p.usual, p.draw); b.pack_forget(); a.pack(side='left')
     def pick_shape(self, s):
         n = self.shapes[s].get(); v = self.val['cast'+s]
-        if n == 'None': v.set(0)
-        else: self.styles['cast'+s].set(n); v.set(v.get() or 1)
-        self.request_render()
+        self.styles['cast'+s].set(n); v.set(v.get() or 1); self.pen.set('Draw'); self.request_render(); self.show_hint(); self.draw()
     def on_shadow(self): return self.shadow is not None and self.open_tab == 'Light' and self.tool.get() == 'light'      # the photo then moves the shadow
+    def on_drawing(self): return self.on_shadow() and self.shapes[self.shadow].get() == 'Drawing' and self.pen.get() == 'Draw'
+    def add_line(self, points):
+        s = self.shadow; k = {n: self.val[f'cast_{n}{s}'].get() for n in ('x', 'y', 'size', 'turn')}
+        self.lines[s] = (*self.lines[s], self.scene.drawn(self.light_setup(), points, **k, front=self.val['front'+s].get(), second=s == '2'))[-80:]; self.request_render()
+    def undo_line(self): self.lines[self.shadow] = self.lines[self.shadow][:-1]; self.request_render()
     def shadow_place(self): return tuple(self.val[n+self.shadow].get() for n in ('cast_x', 'cast_y'))
     def move_shadow(self, x, y): [self.val[n+self.shadow].set(min(1, max(-1, v))) for n, v in (('cast_x', x), ('cast_y', y))]; self.request_render()
     def reset_sliders(self):
         for _, n, _, _, v in ALL:
             if n != 'threshold': self.val[n].set(v)
+        self.lines = {'': (), '2': ()}
         for n, v in self.styles.items(): v.set(engine.STYLES[n][0])
         self.lens = None
     def reset(self): self.reset_sliders(); self.pick_look()
@@ -468,9 +477,9 @@ class App:
         self.lay_out([*self.tiles.values(), self.track(Button(self.shelf, 'Save this look', self.name_preset, 'add'))])
         for b in self.shelf.winfo_children(): b.state([] if self.ready() else ['disabled'])
     def preset_look(self, q):
-        return self.place_lights(q['moment'], q['tints'], q['light'], q['second'], q['behind']), {**q['values'], 'styles': q['styles'], 'source': q['lens']}
+        return self.place_lights(q['moment'], q['tints'], q['light'], q['second'], q['behind']), {**q['values'], 'styles': q['styles'], 'source': q['lens'], 'drawing': q['lines'][''], 'drawing2': q['lines']['2']}
     def use_preset(self, q):
-        self.reset_sliders(); self.preset = q['name']; self.moment.set(q['moment']); self.lum = q['light']; self.set_second(q['second'], q['behind']); self.lens = q['lens']; self.tints = dict(q['tints'])
+        self.reset_sliders(); self.preset = q['name']; self.moment.set(q['moment']); self.lum = q['light']; self.set_second(q['second'], q['behind']); self.lens = q['lens']; self.lines = dict(q['lines']); self.tints = dict(q['tints'])
         for n, v in q['values'].items(): self.val[n].set(v)
         for n, v in q['styles'].items(): self.styles[n].set(v)
         self.show_colors(); self.refresh_state(); self.request_render()
@@ -485,7 +494,7 @@ class App:
     def name_preset(self, old=None):
         """Small window to name the current look, or to rename a preset."""
         if not self.ready(): return
-        w, e, q = self.dialog(); look = dict(name='', moment=self.moment.get(), light=self.lum, second=self.second, behind=self.behind.get(), lens=self.lens, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
+        w, e, q = self.dialog(); look = dict(name='', moment=self.moment.get(), light=self.lum, second=self.second, behind=self.behind.get(), lens=self.lens, lines=dict(self.lines), tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
         i = self.mini(*self.preset_look(look)); k = e(172), e(134); w.preview = smooth(*k, PANEL, lambda o, d: (d.rounded_rectangle((0, 0, 4*k[0]-1, 4*k[1]-1), 4*e(9), fill='white'), o.paste(i.resize(o.size, Image.LANCZOS), mask=o.convert('L').point(lambda v: 255*(v > 128))))); tk.Label(w, image=w.preview, bd=0).grid(row=0, column=0, rowspan=4, padx=(0, e(20)))
         tk.Label(w, text='Rename this preset' if old else 'Save this look', **{**q, 'font': (BOLD, 13)}).grid(row=0, column=1, sticky='w'); box = Field(w, 26, 11); box.grid(row=1, column=1, sticky='ew', pady=e(8)); name = w.name = w.first = box.entry; name.insert(0, old or ''); name.select_range(0, 'end')
         note = w.note = tk.Label(w, text='Keeps the light, colors, sliders and effects.', **{**q, 'fg': GREY}); note.grid(row=2, column=1, sticky='w')
@@ -510,7 +519,8 @@ class App:
         self.start = p = self.locate(ev); o = self.tool.get()
         if o == 'light' and self.light_off(): return
         self.gesture = o
-        if self.on_shadow(): self.grabbed = self.shadow_place()
+        if self.on_drawing(): self.gesture = 'draw'; self.stroke = []
+        elif self.on_shadow(): self.grabbed = self.shadow_place()
         elif o == 'light' and self.second and not self.on_lens(): _, _, w, h = self.image_box; self.edit(min(('lum', 'second'), key=lambda n: np.hypot(*((a-b)*s for a, b, s in zip(p, self.second if n == 'second' else self.light_position(), (w, h))))))      # the nearest one
         if o == 'eyes': self.remember(); self.eye_mask = int(np.argmin([np.hypot(x-p[0], y-p[1]) for x, y in self.eye_points()]))
         elif o == 'eraser': self.stroke = []
@@ -529,7 +539,8 @@ class App:
         self.draw()
     def on_release(self, ev):
         o = getattr(self, 'gesture', None); self.gesture = None
-        if o == 'face' and self.draft_face:
+        if o == 'draw' and self.stroke: l, self.stroke = self.stroke, None; self.add_line(l)
+        elif o == 'face' and self.draft_face:
             if min(self.draft_face[2:]) > .01: self.remember(); self.set_face(self.draft_face)      # a plain click changes nothing
             self.draft_face = None
         elif o == 'eraser' and self.stroke:
