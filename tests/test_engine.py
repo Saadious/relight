@@ -38,6 +38,8 @@ grey = np.full_like(im, 120); s = m.Scene(grey, dome); p = m.move_light(m.M['gol
 l = [s.render(p, cast=1, styles={'cast': n}).astype(int) for n in m.STYLES['cast']]; assert all((q <= r+1).all() and (r-q)[100:240, 200:320].max() > 25 and np.abs(q-r)[20:280, 5:60].max() <= 1 for q in l), 'shadows on the character, nothing on the sky'
 assert all(np.abs(q-t).max() > 25 for i, q in enumerate(l) for t in l[:i]) and np.abs(s.render(m.move_light(p, .1, .2), cast=1).astype(int)-s.render(m.move_light(p, .1, .2))).max() > 25
 flat = m.Scene(grey, np.full_like(dome, 30000), .2); k = m.unit(.8, -.6, .62); s.sky = None; assert np.abs(flat.cast(k, 'Blinds', 1)-s.cast(k, 'Blinds', 1))[100:240, 200:320].max() > .5, 'the shadow must follow the relief'
+lamp = np.full_like(im, 25); lamp[40:52, 60:72] = 250; lamp[100:240, 200:320] = 225; s = m.Scene(lamp, np.maximum(ball, 9000+20*X).astype(np.uint16)); r = s.render(m.M['night']); assert r[46, 66].min() > 200 and s.lamps[170, 260] < .05, 'a lamp stays lit, a white shirt is not a lamp'
+assert m.Scene(np.maximum(lamp, 120), ball).lamps.max() == 0, 'nothing is a lamp in daylight'; lamp[40:52] = 25; lamp[10:60, 10:120] = 250; assert m.Scene(lamp, np.maximum(ball, 2000)).lamps[35, 60] < .05, 'the sky through a window is not a lamp'
 small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s.scale == 1 == m.Scene(im, two).scale
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground

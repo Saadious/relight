@@ -62,7 +62,7 @@ Good to know:
 ## Known limits
 
 - Works best on characters whose face is visible, alone or in a group. Cars and wide scenes without a visible face are not tuned yet.
-- Large lamps and headlights get darker with the rest at night.
+- At night, lamps and headlights stay lit when the photo itself is dark. Large shop windows and signs still get darker, and a very bright window or wall in a dark photo can be taken for a lamp.
 - If no face is found, its position is guessed from the silhouette and may need a manual fix.
 - Moment thumbnails show the default settings, not your adjustments.
 

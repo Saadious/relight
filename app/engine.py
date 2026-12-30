@@ -162,7 +162,16 @@ class Scene:
         self.ao *= 1-behind*(1-np.clip(sum(gau(x, y, 1.2*i, 1.3*j, 3) for x, y, i, j in faces), 0, 1))
         self.eye_mask = sum(gau(x, y, .205*faces[i//2][2], .098*faces[i//2][3], 2) for i, (x, y) in enumerate(eyes))*st(L, .16, .34)
         self.shine = .10+.35*st(L, .72, .88)*a+.22*sum(gau(x, y+.5*b, .38*a, .18*b, 3) for x, y, a, b in faces)
-        self.grain = film_noise(H, W, e)
+        self.grain = film_noise(H, W, e); self.lamps = self.find_lamps(L)
+
+    def find_lamps(self, L):
+        """0 to 1: lamps, headlights, lit windows and the halo around them. Very bright and small, in a dark photo: in daylight, what is bright is only lit by the sun."""
+        e, a = self.e, self.a; top = self.f.max(2); night = 1-st(float(L.mean()), .23, .32)
+        core = st(top, .84, .97)*st(top-cv2.resize(blur(cv2.resize(top, None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA), 25*e), top.shape[::-1]), .22, .45)*night; core = core*(1-a*(1-st(L, .93, .99)))*(1-self.v)      # on a character, only what is burnt out: not a white shirt
+        nb, lab, stats, _ = cv2.connectedComponentsWithStats((core > .1).astype(np.uint8)); keep = np.ones(nb, np.float32); mean = np.bincount(lab.ravel(), (self.h/(1500*e)).ravel(), nb)/np.maximum(stats[:, 4], 1)
+        keep[(stats[:, 4] > .0012*L.size) & (mean < .1) | (stats[:, 4] > .00015*L.size) & (mean < (self.sky or -1)+.012)] = 0; core = core*keep[lab]      # large and very far: the sky through a window, a sunset, the moon
+        halo = np.clip(blur(core, 7*e)*2.2+blur(core, 24*e)*2.5, 0, 1)*st(top, .25, .8)
+        return np.maximum(core, halo*(1-.3*a))
 
     def shadow(self, l, reach, soft, steps=36):
         """Share of light blocked: step towards the light and check whether the relief rises above the ray."""
@@ -291,6 +300,7 @@ class Scene:
             background = background*backdrop
             if cast: background = background*(.3+.7*c); lum = lum*(.72+.28*c)      # the main light also lights a part of the rest
             r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
+            r = np.maximum(r, f*self.lamps[..., None]*min(1, backdrop))      # a lamp gives its own light
             r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
             for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
                 hv = np.clip(n@unit(*(d+np.array([0, 0, 1]))), 0, 1)
