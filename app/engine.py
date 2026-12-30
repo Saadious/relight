@@ -23,7 +23,7 @@ M = {
 M['original'] = {**M['golden_hour'], 'relight': False}      # the photo keeps its own light; the color and the place are only for the lens effects
 
 # styles of the cast shadows and of the lens effects, the first one is the default
-STYLES = {'cast': ('Blinds', 'Window', 'Leaves', 'Grid'), 'flare': ('Sun', 'Cinema', 'Vintage', 'Mist', 'Prism'), 'streak': ('Cinema', 'Color', 'Cross', 'Rainbow'), 'rays': ('Soft', 'Beams', 'Fine'), 'dust': ('Dust', 'Bokeh', 'Snow', 'Rain', 'Embers'), 'edge': ('Thin', 'Wide', 'Two colors', 'Outline')}
+STYLES = {'cast': ('Blinds', 'Window', 'Leaves', 'Grid'), 'cast2': ('Blinds', 'Window', 'Leaves', 'Grid'), 'flare': ('Sun', 'Cinema', 'Vintage', 'Mist', 'Prism'), 'streak': ('Cinema', 'Color', 'Cross', 'Rainbow'), 'rays': ('Soft', 'Beams', 'Fine'), 'dust': ('Dust', 'Bokeh', 'Snow', 'Rain', 'Embers'), 'edge': ('Thin', 'Wide', 'Two colors', 'Outline')}
 
 # starburst: (blades, turn, uneven, scratches, seed), size, strength; core, halo, veil: (radius, falloff, strength); mix: share of white, of the light's color and of 'own'; veil_own: share of 'own' in the veil
 # ghosts: (place along the axis, radius, strength, RGB); shape: blades, turn, blur of the border, brightness of the border, rainbow, how much the barrel cuts, width
@@ -286,31 +286,33 @@ class Scene:
             if cut: m *= 1-st(np.hypot(u-vx/L*cut, v-vy/L*cut), 1-2*soft, 1+2*soft)
             o[s+(i,)] += m*(1-rim+1.6*rim*np.clip(d, 0, 1)**5)*k[s]*color[2-i]
 
-    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, cast=0, styles={}, size=1, source=None):
+    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, cast=0, strength2=1, front2=1, softness2=1, darkness2=1, cast2=0, styles={}, size=1, source=None):
         """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
         front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none.
         contrast, grain, vignette, glow (around bright areas) and fade (of the blacks): effects on top of the light, 0 = none, 1 = the moment's setting.
         cast: shadows of something outside the photo, 0 to 1; edge, rays, dust, streak, flare: see lens; 0 = none; styles: one name of STYLES for some of them;
+        strength2, front2, softness2, darkness2, cast2: the same for the second light, unused without it;
         size: of the flare, the streak and the particles; source: (x, y) where flare, streak and rays start, None = the light."""
-        e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; fk = fk*strength; fs = fs*fill_light; k, s = unit(dk[0], dk[1], dk[2]*front), unit(*ds); f = self.f
+        e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; second, behind = p.get('second'), p.get('behind'); fk = fk*strength; fs = fs*(strength2 if second else fill_light); k, s = unit(dk[0], dk[1], dk[2]*front), unit(ds[0], ds[1], ds[2]*(front2 if second else 1)); f = self.f
         if blur_amount:
             w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
             q = (w*self.far)[..., None]; f = f*(1-q)+g*q
-        cx, cy = p['center']; glow_at = lambda x, y: np.exp(-((self.X-x)/.62)**2-((self.Y-y)/.50)**2); near = glow_at(cx, cy); second, behind = p.get('second'), p.get('behind')
+        cx, cy = p['center']; glow_at = lambda x, y: np.exp(-((self.X-x)/.62)**2-((self.Y-y)/.50)**2); near = glow_at(cx, cy)
         if p.get('relight', True):
-            vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1 if behind else 1-min(1, p['opacity']*darkness)*self.shadow(s, p['reach'], p['soft']*softness)*(1-.45*v) if second else 1-.45*self.shadow(s, 170, 14)
+            vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1 if behind else 1-min(1, p['opacity']*darkness2)*self.shadow(s, p['reach'], p['soft']*softness2)*(1-.45*v) if second else 1-.45*self.shadow(s, 170, 14)
             if cast: c = 1-cast*self.cast(k, styles.get('cast', STYLES['cast'][0]), softness); vk = vk*c; c = c[..., None]
+            c2 = 1-cast2*self.cast(s, styles.get('cast2', STYLES['cast2'][0]), softness2) if cast2 and second and not behind else 1; vs = vs*c2
             nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
             lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
             g = p['face_keep']*(.65 if second else 1)*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*(g*(.25+.75*c) if cast else g)      # two lights: the face must show both
             background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]
-            if second: w = (.8*min(1, fill_light)*glow_at(*second))[..., None]; background = background*(1-w)+bvr(*cs)*max(p['background'][1])/max(cs)*max(1, fill_light)*w
-            background = background*backdrop
             if cast: background = background*(.3+.7*c); lum = lum*(.72+.28*c)      # the main light also lights a part of the rest
+            if second: w = (.8*min(1, strength2)*glow_at(*second)*(.2+.8*c2))[..., None]; background = background*(1-w)+bvr(*cs)*max(p['background'][1])/max(cs)*max(1, strength2)*w
+            background = background*backdrop
             r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
             r = np.maximum(r, f*self.lamps[..., None]*min(1, backdrop))      # a lamp gives its own light
             r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
-            for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
+            for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42*(min(1, strength2) if second else 1), 30, vs)):
                 hv = np.clip(n@unit(*(d+np.array([0, 0, 1]))), 0, 1)
                 r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
             rim = self.outline*a*nk*vk*(1-.5*v)

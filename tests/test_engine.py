@@ -23,7 +23,7 @@ dark = np.full_like(im, 30); s = m.Scene(dark, ball, .4, [(260/533, .5, .1, .2)]
 for n in ('flare', 'streak', 'rays', 'dust', 'edge'): g = gain(.1, .1, **{n: 1}); assert g.min() >= -1 and g.max() > 20, n+' must only add light'
 seen = []
 for n, l in m.STYLES.items():
-    if n == 'cast': continue      # a shadow, not a light: tested below
+    if n in ('cast', 'cast2'): continue      # a shadow, not a light: tested below
     for q in l: g = gain(.1, .1, **{n: 1, 'styles': {n: q}}); assert g.min() >= -1 and g.max() > 15, (n, q); assert all(np.abs(g-o).max() > 5 for o in seen), (n, q, 'looks like another one'); seen.append(g)
 assert (look(.1, .1, dust=1, styles={}) == look(.1, .1, dust=1, styles={'dust': 'Dust'})).all()
 g = gain(.1, .1, flare=1, source=(.9, .1)); assert g[25:35, 475:485].mean() > 100 > 5*g[25:35, 48:58].mean(), 'the flare must follow its own point'
@@ -41,6 +41,8 @@ assert all(np.abs(q-t).max() > 25 for i, q in enumerate(l) for t in l[:i]) and n
 flat = m.Scene(grey, np.full_like(dome, 30000), .2); k = m.unit(.8, -.6, .62); s.sky = None; assert np.abs(flat.cast(k, 'Blinds', 1)-s.cast(k, 'Blinds', 1))[100:240, 200:320].max() > .5, 'the shadow must follow the relief'
 lamp = np.full_like(im, 25); lamp[40:52, 60:72] = 250; lamp[100:240, 200:320] = 225; s = m.Scene(lamp, np.maximum(ball, 9000+20*X).astype(np.uint16)); r = s.render(m.M['night']); assert r[46, 66].min() > 200 and s.lamps[170, 260] < .05, 'a lamp stays lit, a white shirt is not a lamp'
 assert m.Scene(np.maximum(lamp, 120), ball).lamps.max() == 0, 'nothing is a lamp in daylight'; lamp[40:52] = 25; lamp[10:60, 10:120] = 250; assert m.Scene(lamp, np.maximum(ball, 2000)).lamps[35, 60] < .05, 'the sky through a window is not a lamp'
+s = m.Scene(np.full_like(im, 90), dome); p = m.move_light(m.M['night'], .02, .5); q = m.second_light(p, .98, .5); o = dict(strength2=.3, front2=3, softness2=3, darkness2=1.6, cast2=1); assert (s.render(p, **o) == s.render(p)).all(), 'without a second light its settings do nothing'
+for n, v in o.items(): assert np.abs(s.render(q, **{n: v}).astype(int)-s.render(q)).max() > 3, n
 small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s.scale == 1 == m.Scene(im, two).scale
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground

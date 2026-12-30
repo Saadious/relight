@@ -17,6 +17,9 @@ SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / front', 'front'
             'Lens': (('Lens flare', 'flare', 0, 2, 0), ('Light streak', 'streak', 0, 2, 0), ('Light rays', 'rays', 0, 2, 0), ('Particles', 'dust', 0, 2, 0), ('Edge light', 'edge', 0, 2, 0), ('Size', 'size', .3, 3, 1)),
             'Separation': (('Character / background', 'threshold', .05, .95, .35),)}      # label, setting, minimum, maximum, start value
 
+SECOND = (('Strength', 'strength2', 0, 2, 1), ('Side / front', 'front2', .3, 3, 1), ('Shadow softness', 'softness2', .3, 3, 1), ('Shadow darkness', 'darkness2', 0, 1.6, 1), ('Cast shadow', 'cast2', 0, 1, 0))      # the second light has its own
+ALL = [q for l in (*SLIDERS.values(), SECOND) for q in l]
+
 def read_image(path_in):
     with Image.open(path_in) as i: return np.array(ImageOps.exif_transpose(i).convert('RGB'))[..., ::-1].copy()
 
@@ -57,7 +60,7 @@ def thumbnail_maker(im, depth, threshold, faces):
 
 def clean_presets(l):
     """Presets read from the settings file: the damaged ones are left out, the values stay inside the sliders."""
-    limits = {n: (a, b) for q in SLIDERS.values() for _, n, a, b, _ in q if n != 'threshold'}; out = []
+    limits = {n: (a, b) for _, n, a, b, _ in ALL if n != 'threshold'}; out = []
     for q in l if isinstance(l, list) else []:
         try:
             if q['moment'] not in LOOKS or not q['name'].strip(): continue
@@ -77,7 +80,7 @@ class App:
         self.incoming = self.shown = self.mini = self.preset = None; self.step = 0; self.rings = {}; self.settings = update.load_settings(); self.presets = clean_presets(self.settings['presets'])
         root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(716), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
         self.moment, self.look, self.tool, self.tab, self.show_original, self.show_presets = tk.StringVar(value='golden_hour'), tk.StringVar(value='golden_hour'), tk.StringVar(value='light'), tk.StringVar(value='Light'), tk.BooleanVar(), tk.BooleanVar(value=True)
-        self.val = {n: tk.DoubleVar(value=v) for l in SLIDERS.values() for _, n, _, _, v in l}; self.styles = {n: tk.StringVar(value=l[0]) for n, l in engine.STYLES.items()}; self.cmd = []; self.tints = {}
+        self.val = {n: tk.DoubleVar(value=v) for _, n, _, _, v in ALL}; self.styles = {n: tk.StringVar(value=l[0]) for n, l in engine.STYLES.items()}; self.cmd = []; self.tints = {}
         root.columnconfigure(2, weight=1); root.rowconfigure(1, weight=1)
         # top bar
         top = tk.Frame(root, bg=PANEL, padx=e(16), pady=e(11)); top.grid(row=0, column=0, columnspan=4, sticky='ew'); right = dict(side='right', padx=(e(4), 0))
@@ -106,7 +109,9 @@ class App:
             if name == 'Light':
                 k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(8))); k.columnconfigure((0, 1), weight=1, uniform='x')
                 for i, (n, x) in enumerate(dict(key='Main color', sky='Fill color').items()): b = self.swatches[n] = self.track(Button(k, x, self.click_color, 'color', self.coloring, n)); b.grid(row=0, column=i, sticky='w')
-                self.picker = self.build_picker(g, e); g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x', pady=(0, e(4))); self.two, self.behind = tk.BooleanVar(), tk.BooleanVar(); k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(6))); self.track(Button(k, 'Second light', self.toggle_second, 'switch', self.two)).pack(side='left'); self.behind_switch = self.track(Button(k, 'Behind', self.toggle_behind, 'switch', self.behind)); self.behind_switch.pack(side='right')
+                self.picker = self.build_picker(g, e); g = self.sliders = tk.Frame(g, bg=PANEL); g.pack(fill='x', pady=(0, e(4))); self.two, self.behind = tk.BooleanVar(), tk.BooleanVar(); k = tk.Frame(g, bg=PANEL); k.pack(fill='x', pady=(0, e(6))); self.editing = tk.StringVar(value='lum')
+                self.light_tabs = {n: self.track(Button(k, t, self.pick_light, 'flat', self.editing, n)) for n, t in dict(lum='Main light', second='Second light').items()}; [b.pack(side='left') for b in self.light_tabs.values()]; self.second_switch = self.track(Button(k, '', self.toggle_second, 'switch', self.two)); self.second_switch.configure(width=e(36)); self.second_switch.pack(side='right')
+                self.light_pages = {n: tk.Frame(g, bg=PANEL) for n in ('lum', 'second')}; g = self.light_pages['second']; self.behind_switch = self.track(Button(g, 'Behind the character', self.toggle_behind, 'switch', self.behind)); self.behind_switch.pack(fill='x', pady=(0, e(4))); self.second_sliders = [self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))) for x, n, a, b, v in SECOND]; [s.pack(fill='x', pady=(0, e(3))) for s in self.second_sliders]; g = self.light_pages['lum']; self.edit('lum')
             for x, n, a, b, v in l: self.track(Slider(g, x, self.val[n], a, b, v, self.request_render, self.styles.get(n), engine.STYLES.get(n, ()))).pack(fill='x', pady=(0, e(3 if name in ('Light', 'Lens') else 8)))
         self.follow = self.track(Button(self.pages['Lens'], 'Follow light', self.follow_light, 'link')); self.pick_tab(); self.show_colors()
         # photo
@@ -125,7 +130,7 @@ class App:
     def refresh_state(self):
         for w in self.cmd: w.state([] if self.ready() else ['disabled'])
         for w in self.open_buttons: w.state(['disabled'] if self.busy else [])
-        if not self.second: self.behind_switch.state(['disabled'])
+        if self.behind.get(): [w.state(['disabled']) for w in self.second_sliders[1:]]      # from behind, only the strength counts
         if self.moment.get() == 'original': [w.state(['disabled']) for w in self.cmd if str(w).startswith(str(self.sliders))]      # they would change nothing
     def show_error(self, e):
         traceback.print_exception(e)
@@ -356,10 +361,16 @@ class App:
         return self.open_tab == 'Lens' and any(self.val[n].get() for n in ('flare', 'streak', 'rays'))
     def light_off(self): return self.moment.get() == 'original' and not self.on_lens()      # nothing to drag on the photo
     def hint(self): o = self.tool.get(); return '' if self.im is None else TOOLS[o][1] if o != 'light' else 'Drag the lens effect.' if self.on_lens() else 'The light is not changed.' if self.light_off() else 'The small light is behind the character.' if self.second and self.behind.get() else 'Drag both lights. The small one has the fill color.' if self.second else TOOLS[o][1]
-    def set_second(self, p, behind=False): self.second = p; self.two.set(p is not None); self.behind.set(behind and p is not None); self.moving = 'second' if p else 'lum'; self.refresh_state()
-    def toggle_behind(self): self.show_hint(); self.request_render()
+    def set_second(self, p, behind=False): self.second = p; self.two.set(p is not None); self.behind.set(behind and p is not None); self.edit('lum'); self.refresh_state()
+    def edit(self, n):
+        """Choose the light that the sliders and the arrow keys change."""
+        self.moving = n; self.editing.set(n); [g.pack(fill='x') if k == n else g.pack_forget() for k, g in self.light_pages.items()]
+    def pick_light(self):
+        if self.editing.get() == 'second' and not self.second: self.two.set(True); self.toggle_second()
+        else: self.edit(self.editing.get())
+    def toggle_behind(self): self.refresh_state(); self.show_hint(); self.request_render()
     def toggle_second(self):
-        x, y = self.light_position(); self.set_second((1-x if abs(x-.5) > .1 else .95, y) if self.two.get() else None); self.show_hint(); self.request_render(); self.draw()      # opposite the first one
+        x, y = self.light_position(); self.set_second((1-x if abs(x-.5) > .1 else .95, y) if self.two.get() else None); self.edit('second' if self.second else 'lum'); self.show_hint(); self.request_render(); self.draw()      # opposite the first one
     def follow_light(self): self.lens = None; self.request_render(); self.show_hint()
     def show_hint(self):
         """Text of the top bar, and the button that ties the lens effects to the light again."""
@@ -400,9 +411,8 @@ class App:
         g = tk.Frame(p, bg=PANEL); g.pack(fill='x', pady=(0, e(8))); self.code = tk.StringVar(); box = Field(g, 8, 10, self.code); box.pack(side='left'); c = box.entry; c.bind('<Return>', self.type_color); c.bind('<FocusOut>', self.type_color, add='+')
         Button(g, 'Done', lambda: self.pick_color(''), 'block').pack(side='right'); self.track(Button(g, 'Original', lambda: self.set_color(None), 'flat')).pack(side='right', padx=(0, e(4))); return p
     def reset_sliders(self):
-        for l in SLIDERS.values():
-            for _, n, _, _, v in l:
-                if n != 'threshold': self.val[n].set(v)
+        for _, n, _, _, v in ALL:
+            if n != 'threshold': self.val[n].set(v)
         for n, v in self.styles.items(): v.set(engine.STYLES[n][0])
         self.lens = None
     def reset(self): self.reset_sliders(); self.pick_look()
@@ -472,7 +482,7 @@ class App:
         self.start = p = self.locate(ev); o = self.tool.get()
         if o == 'light' and self.light_off(): return
         self.gesture = o
-        if o == 'light' and self.second and not self.on_lens(): _, _, w, h = self.image_box; self.moving = min(('lum', 'second'), key=lambda n: np.hypot(*((a-b)*s for a, b, s in zip(p, self.second if n == 'second' else self.light_position(), (w, h)))))      # the nearest one
+        if o == 'light' and self.second and not self.on_lens(): _, _, w, h = self.image_box; self.edit(min(('lum', 'second'), key=lambda n: np.hypot(*((a-b)*s for a, b, s in zip(p, self.second if n == 'second' else self.light_position(), (w, h))))))      # the nearest one
         if o == 'eyes': self.remember(); self.eye_mask = int(np.argmin([np.hypot(x-p[0], y-p[1]) for x, y in self.eye_points()]))
         elif o == 'eraser': self.stroke = []
         self.on_drag(ev)
