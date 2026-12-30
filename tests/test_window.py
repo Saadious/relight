@@ -49,8 +49,8 @@ def until(f):
     t = time.time()
     while not f(): assert time.time()-t < 10 and not errors, errors; r.update(); time.sleep(.01)
 until(lambda: checks and not a.updating); assert not a.update_text.get() and not a.update_button.winfo_ismapped()
-a.open_settings(); a.panel.attributes('-alpha', 0); r.update(); a.panel.choice.invoke(); assert not up.load_settings()['check_updates']; a.update_action.trigger(); until(lambda: 'latest' in a.update_text.get())
-up.EXE = 'x'; up.find_update = lambda: dict(version='9.9.9', size=180*10**6); a.update_action.trigger(); until(lambda: a.found); r.update(); assert a.update_button.winfo_ismapped() and a.update_action.label == 'Download and install'; picture('6_update'); picture('6_settings', a.panel)
+a.open_settings(); a.panel.attributes('-alpha', 0); r.update(); a.panel.choice.trigger(); assert not up.load_settings()['check_updates']; a.update_action.trigger(); until(lambda: 'latest' in a.update_text.get()); picture('6_latest', a.panel)
+up.EXE = 'x'; up.find_update = lambda: dict(version='9.9.9', size=180*10**6); a.update_action.trigger(); until(lambda: a.found); r.update(); assert a.update_button.winfo_ismapped() and a.update_action.label == 'Install update'; picture('6_update'); picture('6_settings', a.panel)
 def broken(u, p): raise OSError('simulated')
 up.install = broken; a.update_action.trigger(); until(lambda: 'nothing was changed' in a.update_text.get()); assert a.found, 'it must be possible to try again'
 asked = []; window.messagebox.askyesno = lambda *x, **k: asked.append(x); up.install = lambda u, p: p(1); a.update_action.trigger(); until(lambda: asked); assert not a.found and not a.update_button.winfo_ismapped() and a.update_action.disabled; a.panel.destroy(); up.EXE = None

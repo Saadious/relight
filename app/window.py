@@ -83,7 +83,7 @@ class App:
         top = tk.Frame(root, bg=PANEL, padx=e(16), pady=e(11)); top.grid(row=0, column=0, columnspan=4, sticky='ew'); right = dict(side='right', padx=(e(4), 0))
         self.track(Button(top, 'Save', self.save, 'primary')).pack(**right); self.double = tk.BooleanVar(); self.track(Button(top, 'Upscale ×2', self.explain_upscale, 'toggle', self.double)).pack(**right); Button(top, 'Settings', self.open_settings, 'icon', icon='settings').pack(**right); self.track(Button(top, 'Contact sheet', self.save_contact_sheet)).pack(**right); self.track(Button(top, 'Before / after', self.draw, var=self.show_original)).pack(**right)
         self.open_buttons = [Button(top, 'Paste', self.paste), Button(top, 'Open', self.open_dialog)]; [b.pack(**right) for b in self.open_buttons]
-        self.update_button = Button(top, 'Update available', self.open_settings, 'block'); self.panel = None; self.found = None; self.progress = 0; self.update_text = tk.StringVar(value='')
+        self.update_button = Button(top, 'Update available', self.open_settings, 'block'); self.panel = self.card = None; self.found = None; self.progress = 0; self.update_text = tk.StringVar(value='')
         self.file_name, self.dimensions, self.status = tk.StringVar(), tk.StringVar(), tk.StringVar()
         tk.Label(top, text='Relight', **{**q(top), 'font': (BOLD, 14)}).pack(side='left', padx=(0, e(12))); tk.Label(top, textvariable=self.file_name, **q(top)).pack(side='left'); tk.Label(top, textvariable=self.dimensions, **q(top, GREY)).pack(side='left', padx=(e(8), e(6))); tk.Label(top, textvariable=self.status, anchor='w', **q(top, GREY)).pack(side='left', fill='x', expand=True, padx=(e(8), 0))
         # tools
@@ -116,7 +116,7 @@ class App:
         for t, d in dict(Left=(-.03, 0), Right=(.03, 0), Up=(0, -.03), Down=(0, .03)).items(): c.bind(f'<{t}>', lambda e, d=d: self.on_arrow(*d))
         root.bind('<Control-o>', lambda e: self.open_dialog()); root.bind('<Control-v>', lambda e: isinstance(e.widget, tk.Entry) or self.paste()); root.bind('<Control-s>', lambda e: self.ready() and self.save()); root.bind('<Control-z>', lambda e: isinstance(e.widget, tk.Entry) or self.ready() and self.undo())
         self.refresh_state(); self.dropped = None; accept_drops(root, self.on_drop)
-        dark_title_bar(root)
+        dark_title_bar(root); root.bind('<Configure>', lambda ev: self.place_card())
         if self.settings['check_updates']: self.check_updates(quiet=True)
 
     # --- construction
@@ -197,20 +197,30 @@ class App:
             try: t.set_result(f())
             except Exception as e: t.set_exception(e)
         threading.Thread(target=run, daemon=True).start(); self.wait_for(t, done)
-    def dialog(self, title):
-        e = lambda v: round(v*self.z); w = tk.Toplevel(self.r, bg=PANEL, padx=e(24), pady=e(20)); w.title(title); w.transient(self.r); w.resizable(False, False); w.bind('<Escape>', lambda ev: w.destroy())
-        w.geometry(f'+{self.r.winfo_rootx()+self.r.winfo_width()//2-e(200)}+{self.r.winfo_rooty()+e(140)}'); dark_title_bar(w); return w, e, dict(bg=PANEL, fg=TEXT, font=(FONT, 10), anchor='w', padx=0)
+    def dialog(self):
+        """Card over the app, without the title bar of Windows. One at a time; it follows the main window."""
+        if self.card: self.card.destroy()
+        e = lambda v: round(v*self.z); w = self.card = tk.Toplevel(self.r, bg=PANEL, padx=e(24), pady=e(20)); w.withdraw(); w.overrideredirect(True); w.transient(self.r); w.bind('<Escape>', lambda ev: w.destroy()); w.bind('<Configure>', lambda ev: self.place_card())
+        def show():
+            if not w.winfo_exists(): return
+            self.place_card(); w.deiconify(); w.lift(); (w.focus_lastfor() or w).focus_force()
+            for n, v in ((33, 2), (34, 0x5a5a5a)): ctypes.windll.dwmapi.DwmSetWindowAttribute(ctypes.c_void_p(int(w.wm_frame(), 16)), n, ctypes.byref(ctypes.c_int(v)), 4)      # round corners and thin border: Windows 11, ignored by Windows 10
+        w.after_idle(show); return w, e, dict(bg=PANEL, fg=TEXT, font=(FONT, 10), anchor='w', padx=0)
+    def place_card(self):
+        w = self.card
+        if w and w.winfo_exists(): w.geometry(f'+{self.r.winfo_rootx()+(self.r.winfo_width()-w.winfo_reqwidth())//2}+{self.r.winfo_rooty()+round(140*self.z)}')
     def open_settings(self):
-        if self.panel and self.panel.winfo_exists(): self.panel.lift(); return
-        w, e, q = self.dialog('Settings'); self.panel = w; tk.Label(w, text=f'{update.NAME} {update.VERSION}', **{**q, 'font': (BOLD, 14)}).pack(fill='x')
-        v = tk.BooleanVar(w, self.settings['check_updates'])
+        if self.panel and self.panel.winfo_exists(): self.panel.destroy(); return      # the same button closes it
+        w, e, q = self.dialog(); self.panel = w; w.columnconfigure(0, weight=1, minsize=e(250)); w.columnconfigure(1, minsize=e(112)); v = tk.BooleanVar(w, self.settings['check_updates'])
         def change(): self.settings['check_updates'] = v.get(); update.save_settings(self.settings)
-        w.choice = tk.Checkbutton(w, text='Check for updates at startup', variable=v, command=change, selectcolor=BACK, activebackground=PANEL, activeforeground=TEXT, highlightthickness=1, highlightbackground=PANEL, bd=0, **q); w.choice.variable = v; w.choice.pack(fill='x', pady=(e(12), e(12)))
-        self.update_action = Button(w, 'Download and install' if self.found else 'Check now', self.act_on_update, 'block'); self.update_action.pack(fill='x'); tk.Label(w, textvariable=self.update_text, wraplength=e(330), justify='left', height=2, width=46, **{**q, 'fg': GREY, 'anchor': 'nw'}).pack(fill='x', pady=(e(10), 0)); self.show_update()
+        tk.Label(w, text='Settings', **{**q, 'font': (BOLD, 14)}).grid(row=0, column=0, sticky='w'); Button(w, 'Close', w.destroy, 'icon', icon='close').place(relx=1, x=e(11), y=-e(4), anchor='ne')
+        w.choice = Button(w, 'Check for updates at startup', change, 'switch', v); w.choice.grid(row=1, column=0, columnspan=2, sticky='ew', pady=e(14)); tk.Frame(w, bg=LINE, height=1).grid(row=2, column=0, columnspan=2, sticky='ew')
+        g = tk.Frame(w, bg=PANEL); g.grid(row=3, column=0, sticky='w', padx=(0, e(20)), pady=(e(18), e(4))); tk.Label(g, text=f'{update.NAME} {update.VERSION}', **{**q, 'font': (MEDIUM, 10)}).pack(anchor='w'); tk.Label(g, textvariable=self.update_text, wraplength=e(230), justify='left', **{**q, 'fg': GREY}).pack(anchor='w')
+        self.update_action = Button(w, 'Check now', self.act_on_update, 'block'); self.update_action.grid(row=3, column=1, sticky='e', pady=(e(18), e(4))); self.show_update()
     def show_update(self, text=None, working=False):
         """Bring the button and the text in line with what is known."""
         if text is not None: self.update_text.set(text); self.updating = working
-        if self.panel and self.panel.winfo_exists(): b = self.update_action; b.label = 'Download and install' if self.found else 'Check now'; b.state(['disabled'] if getattr(self, 'updating', False) else [])
+        if self.panel and self.panel.winfo_exists(): b = self.update_action; b.rename('Install update' if self.found else 'Check now'); b.state(['disabled'] if getattr(self, 'updating', False) else [])
     def act_on_update(self): self.install_update() if self.found else self.check_updates()
     def check_updates(self, quiet=False):
         self.show_update('Checking...', True)
@@ -415,7 +425,7 @@ class App:
     def name_preset(self, old=None):
         """Small window to name the current look, or to rename a preset."""
         if not self.ready(): return
-        w, e, q = self.dialog('Rename' if old else 'Save this look'); look = dict(name='', moment=self.moment.get(), light=self.lum, lens=self.lens, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
+        w, e, q = self.dialog(); look = dict(name='', moment=self.moment.get(), light=self.lum, lens=self.lens, tints=dict(self.tints), values=self.values(), styles=self.render_options()['styles']) if not old else next(k for k in self.presets if k['name'] == old)
         i = self.mini(*self.preset_look(look)); w.preview = ImageTk.PhotoImage(i.resize((e(172), e(134)), Image.LANCZOS), master=w); tk.Label(w, image=w.preview, bd=0).grid(row=0, column=0, rowspan=4, padx=(0, e(20)))
         tk.Label(w, text='Rename this preset' if old else 'Save this look', **{**q, 'font': (BOLD, 13)}).grid(row=0, column=1, sticky='w'); box = tk.Frame(w, bg='#242424', padx=e(10), pady=e(7), highlightthickness=e(1), highlightbackground=GREY); box.grid(row=1, column=1, sticky='ew', pady=e(8)); name = w.name = tk.Entry(box, width=26, bg='#242424', fg=TEXT, insertbackground=TEXT, selectbackground=DIM, relief='flat', highlightthickness=0, bd=0, font=(FONT, 11)); name.insert(0, old or ''); name.pack(fill='x'); name.focus_set(); name.select_range(0, 'end')
         note = w.note = tk.Label(w, text='Keeps the light, colors, sliders and effects.', **{**q, 'fg': GREY}); note.grid(row=2, column=1, sticky='w')

@@ -28,6 +28,7 @@ def icon(d, name, x, y, k, c):
     elif name == 'presets': [d.rounded_rectangle(P((x, y), (x+5.6, y+5.6)), 1.4*k, outline=c, width=t) for x in (2.6, 9.8) for y in (2.6, 9.8)]
     elif name == 'plus': segment((9, 4), (9, 14)); segment((4, 9), (14, 9))
     elif name == 'minus': segment((4, 9), (14, 9))
+    elif name == 'close': segment((5, 5), (13, 13)); segment((5, 13), (13, 5))
     elif name == 'eraser': segment((6.5, 15.5), (2.5, 11.5), (10.5, 3.5), (15.5, 8.5), (8.5, 15.5)); segment((6.5, 7.5), (11.5, 12.5)); segment((6, 15.5), (16, 15.5))
 
 @functools.lru_cache(None)
@@ -52,14 +53,15 @@ class Base(tk.Canvas):
         if self.focus_get() == self: d.rounded_rectangle((0, 0, w*S-1, h*S-1), r, outline=FOCUS, width=round(2*self.z*S))
 
 class Button(Base):
-    """kind: flat, toggle, primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
+    """kind: flat, toggle, switch (label on the left, switch at the right edge), primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
     def __init__(self, parent, label, action, kind='flat', var=None, value=True, icon=None):
         self.label_font = tkfont.Font(parent, family=BOLD if kind in ('primary', 'section') else FONT if kind in ('tool', 'color', 'link') else MEDIUM, size=9 if kind == 'tool' else 11 if kind == 'section' else 10); z = parent.winfo_fpixels('1i')/96; l = self.label_font.measure(label)/z
-        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 37), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
+        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 37), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), switch=(l+60, 36), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
         self.label, self.action, self.kind, self.var, self.value, self.icon, self.picture, self.swatch = label, action, kind, var, value, icon, None, PANEL
         if var is not None: n = var.trace_add('write', lambda *a: self.draw()); self.bind('<Destroy>', lambda e: var.trace_remove('write', n))
         for e, v in (('<Enter>', True), ('<Leave>', False)): self.bind(e, lambda ev, v=v: (setattr(self, 'hover', v), self.draw()))
         self.bind('<ButtonRelease-1>', lambda e: 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height() and self.trigger()); self.bind('<space>', lambda e: self.trigger()); self.bind('<Return>', lambda e: self.trigger())
+    def rename(self, label): self.label = label; self.configure(width=round((self.label_font.measure(label)/self.z+28)*self.z)); self.draw()
     def trigger(self):
         if self.disabled: return
         if self.var is not None: self.var.set(not self.var.get() if isinstance(self.var, tk.BooleanVar) else self.value)
@@ -86,14 +88,14 @@ class Button(Base):
                 n = 26      # dashes
                 m = Image.new('L', i.size, 0); ImageDraw.Draw(m).rounded_rectangle(full, r, outline=255, width=round(1.5*k)); q = Image.new('RGB', i.size, c); s = Image.new('L', i.size, 0); [ImageDraw.Draw(s).pieslice((-W, -W, 2*W, W+H), j*360/n, (j+.6)*360/n, fill=255) for j in range(n)]
                 i.paste(q, (0, 0), ImageChops.multiply(m, s)); icon(d, 'plus', W/2-9*k, 22*k, k, c)
-            elif g == 'toggle':      # small switch, so that on and off cannot be mistaken
-                if hover: d.rounded_rectangle(full, r, fill=RAISED)
-                a, b = 12*k, H/2-8*k; d.rounded_rectangle((a, b, a+28*k, b+16*k), 8*k, fill=TEXT if selected else DIM); x = a+(12 if selected else 0)*k; d.ellipse((x+2.5*k, b+2.5*k, x+13.5*k, b+13.5*k), fill=PANEL)
+            elif g in ('toggle', 'switch'):      # small switch, so that on and off cannot be mistaken
+                if hover and g == 'toggle': d.rounded_rectangle(full, r, fill=RAISED)
+                a, b = 12*k if g == 'toggle' else W-31*k, H/2-8*k; d.rounded_rectangle((a, b, a+28*k, b+16*k), 8*k, fill=TEXT if selected else GREY if hover else DIM); x = a+(12 if selected else 0)*k; d.ellipse((x+2.5*k, b+2.5*k, x+13.5*k, b+13.5*k), fill=PANEL)
             elif g != 'link' and (selected or g == 'block' or hover): d.rounded_rectangle(full, r, fill=LINE if g == 'block' and hover else RAISED)
             if self.icon: icon(d, self.icon, W/2-9*k*1.15, H/2-9*k*1.15 if g == 'icon' else 8*k, 1.15*k, c)
             self.focus_ring(d, w, h, r)
         self.im = smooth(w, h, self['bg'], f); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
-        x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'toggle': (48*z, h/2, 'w'), 'link': (0, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
+        x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'toggle': (48*z, h/2, 'w'), 'link': (0, h/2, 'w'), 'switch': (2*z, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
         if g not in ('icon', 'dot'): self.create_text(x, y, text=text, font=self.label_font, fill=c, anchor=a)
 
 class Wheel(Base):
