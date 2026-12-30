@@ -18,6 +18,7 @@ for v in (0, 1):      # every setting at its minimum, then maximum, with pure co
             with np.errstate(all='raise', under='ignore'): s.render(t, **o)
 p = m.move_light({**m.M['midday'], 'amb': (1, 1, 1), 'key': (m.M['midday']['key'][0], (1, 1, 1), 0), 'sky': (m.M['midday']['sky'][0], (1, 1, 1), 0), 'background': ((1, 1, 1),)*2}, 0, 0)
 s = m.Scene(im, np.zeros_like(ball), None, [(-5, -5, .1, .1)]); d = np.abs(s.render(p).astype(int)-im)[im < 170]; assert d.max() <= 1, 'neutral light and no effect must give the photo itself, except eyes and highlights'
+s = m.Scene(im, ball); assert (s.render(m.M['original']) == im).all(), 'the original light must give the photo itself'; assert (s.render(m.M['original'], strength=2, front=3, darkness=1.6, fill_light=0) == im).all() and (s.render(m.M['original'], exposure=.5) > im).any()
 dark = np.full_like(im, 30); s = m.Scene(dark, ball, .4, [(260/533, .5, .1, .2)]); look = lambda x, y, **k: s.render(m.move_light(m.M['night'], x, y), **k).astype(int); gain = lambda x, y, **k: look(x, y, **k)-look(x, y)
 for n in ('flare', 'streak', 'rays', 'dust', 'edge'): g = gain(.1, .1, **{n: 1}); assert g.min() >= -1 and g.max() > 20, n+' must only add light'
 seen = []

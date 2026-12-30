@@ -21,6 +21,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 - **Lens:** lens flare, light streak, light rays, particles (dust, bokeh, snow, rain, embers) and edge light, in several styles. They follow the light or stay where you put them, and the character can hide them.
 - **Fixes:** correct the face or eye position, separate the character from the background, erase on-screen text.
 - **Presets:** save your own looks and use them on any photo.
+- **Original light:** keep the photo's own light, and only use the image settings, the effects or the upscaler.
 - **Upscale:** optional, saves twice as large with sharper details.
 - **Export:** PNG and JPG at the original size, or a contact sheet of all six moments.
 

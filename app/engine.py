@@ -1,6 +1,6 @@
 # Relights a character photo from its depth map
 # Distances are written for an image whose short side is 1125 px, then multiplied by e, so the preview matches the full size.
-import cv2, numpy as np
+import functools, cv2, numpy as np
 blur = lambda q, k: cv2.GaussianBlur(q, (0, 0), max(k, .15))
 st = lambda v, lo, hi: (lambda q: q*q*(3-2*q))(np.clip((v-lo)/(hi-lo), 0, 1))
 bvr = lambda *k: np.array(k[::-1], np.float32)
@@ -20,9 +20,36 @@ M = {
                      background=((.27, .40, .66), (.58, .54, .78)), center=(1.05, .12), face_light=(.86, .87, 1.02), face_keep=.48, haze=(.10, (.38, .48, .74)), contrast=.20, vignette=.32),
  'night':        dict(key=((.74, -.32, .62), (1.40, .80, .38), .86), sky=((-.66, -.56, .50), (.36, .56, 1.0), .50), amb=(.13, .17, .29), reach=300, soft=30, opacity=.50,
                      background=((.09, .13, .25), (.70, .42, .24)), center=(1.10, .34), face_light=(.92, .74, .64), face_keep=.42, haze=(.05, (.60, .40, .26)), contrast=.30, vignette=.44)}
+M['original'] = {**M['golden_hour'], 'relight': False}      # the photo keeps its own light; the color and the place are only for the lens effects
 
 # styles of the lens effects, the first one is the default
-STYLES = {'flare': ('Classic', 'Star', 'Halo', 'Vintage'), 'streak': ('Cinema', 'Color', 'Cross', 'Rainbow'), 'rays': ('Soft', 'Beams', 'Fine'), 'dust': ('Dust', 'Bokeh', 'Snow', 'Rain', 'Embers'), 'edge': ('Thin', 'Wide', 'Two colors', 'Outline')}
+STYLES = {'flare': ('Sun', 'Cinema', 'Vintage', 'Mist', 'Prism'), 'streak': ('Cinema', 'Color', 'Cross', 'Rainbow'), 'rays': ('Soft', 'Beams', 'Fine'), 'dust': ('Dust', 'Bokeh', 'Snow', 'Rain', 'Embers'), 'edge': ('Thin', 'Wide', 'Two colors', 'Outline')}
+
+# starburst: (blades, turn, uneven, scratches, seed), size, strength; core, halo, veil: (radius, falloff, strength); mix: share of white, of the light's color and of 'own'; veil_own: share of 'own' in the veil
+# ghosts: (place along the axis, radius, strength, RGB); shape: blades, turn, blur of the border, brightness of the border, rainbow, how much the barrel cuts, width
+FLARES = {
+ 'Sun':     dict(star=((8, .2, .012, 22, 3), 2.2, .055), core=(.024, 1.9, 6), halo=(.085, 1.6, .40), veil=(.38, 1.7, .075), own=(1, 1, 1), mix=(.16, .84, 0), veil_own=0, shape=(8, .3, .05, .5, .03, .35, 1),
+                 ghosts=((.55, .020, .10, (.5, 1, .75)), (.78, .045, .030, (1, .62, .3)), (1.28, .030, .055, (.45, .75, 1)), (1.62, .105, .020, (.55, 1, .7)), (1.78, .060, .028, (1, .5, .75)), (2.15, .20, .014, (.6, .6, 1)))),
+ 'Cinema':  dict(star=((0, 0, 0, 26, 8), 1.2, .035), core=(.018, 1.9, 7), halo=(.075, 1.5, .34), veil=(.45, 1.6, .05), own=(.07, .30, 1), mix=(.42, .33, .25), veil_own=.5, shape=(0, 0, .10, .65, .03, 0, .55),
+                 ghosts=((.62, .050, .050, (.15, .45, 1)), (.95, .022, .085, (.3, .8, 1)), (1.35, .085, .030, (.25, .4, 1)), (1.62, .040, .045, (.7, .4, 1)), (2.05, .150, .018, (.2, .5, 1)))),
+ 'Vintage': dict(star=((6, .5, .02, 20, 5), 1.7, .055), core=(.032, 1.7, 5), halo=(.13, 1.5, .40), veil=(.60, 1.5, .085), own=(1, .46, .13), mix=(.12, .40, .48), veil_own=1, shape=(6, .5, .07, .45, .045, .3, 1),
+                 ghosts=((.30, .070, .055, (1, .42, .10)), (.52, .120, .038, (1, .55, .18)), (.74, .052, .085, (1, .70, .35)), (1.05, .028, .12, (.35, 1, .65)), (1.30, .150, .030, (1, .38, .16)), (1.52, .075, .050, (.30, .80, .75)), (1.85, .230, .022, (1, .45, .2)))),
+ 'Mist':    dict(star=None, core=(.044, 1.8, 9), halo=(.14, 1.35, .75), veil=(.45, 1.5, .10), own=(1, 1, 1), mix=(.14, .86, 0), veil_own=0, shape=(), ghosts=()),
+ 'Prism':   dict(star=((0, 0, 0, 60, 21), 2.2, .05), core=(.024, 1.8, 6), halo=(.08, 1.5, .36), veil=(.38, 1.6, .05), own=(1, 1, 1), mix=(.2, .8, 0), veil_own=0, shape=(0, 0, .05, .7, .03, 0, 1), ghosts=((1.45, .050, .030, (.5, .8, 1)), (1.9, .12, .016, (1, .6, .9))))}
+
+def wave(l): g = lambda m, a, b: np.exp(-.5*((l-m)/(a if l < m else b))**2); return np.float32((1.1*g(450, 22, 26), g(545, 38, 38), 1.06*g(600, 38, 32)+.30*g(442, 16, 22)))      # wavelength in nm -> BGR
+
+@functools.lru_cache(None)
+def starburst(blades, turn, uneven, scratches, seed, N=1024, radius=135):
+    """Rays of a very bright point through a lens: Fourier transform of the opening between its blades, one wavelength after the other. 1 = mean value at 12 % of the width."""
+    g = np.random.default_rng(seed); Y, X = np.mgrid[:N, :N].astype(np.float32)-N/2; D = np.hypot(X, Y); m = np.clip(radius*(1.13 if blades else 1)-D+.5, 0, 1)
+    for k in range(blades): w = turn+2*np.pi*k/blades+g.normal(0, uneven); m *= np.clip(radius*(1+g.normal(0, uneven))-(X*np.cos(w)+Y*np.sin(w))+.5, 0, 1)
+    for _ in range(scratches):      # on the glass: fine uneven rays
+        a, b = g.normal(0, radius*.5, 2); w = g.random()*np.pi; l = g.uniform(4, radius*.7); p = [tuple(int(16*v) for v in (N/2+a+s*l*np.cos(w), N/2+b+s*l*np.sin(w))) for s in (-1, 1)]; cv2.line(m, *p, float(g.uniform(.2, .7)), 1, cv2.LINE_AA, 4)
+    F = np.fft.fftshift(np.abs(np.fft.rfft2(m, (N, N)))**2, 0); F = np.hstack([np.roll(F[::-1], 1, 0)[:, N//2:0:-1], F[:, :N//2]]).astype(np.float32); F /= F.max(); o = [np.zeros((N, N), np.float32)]*3
+    for l in np.linspace(410, 690, 48): z = l/560; q = cv2.warpAffine(F, np.float32([[z, 0, N/2*(1-z)], [0, z, N/2*(1-z)]]), (N, N)); o = [cv2.scaleAdd(q, float(k)/z/z, c) for k, c in zip(wave(l), o)]
+    o = blur(np.dstack(o)/sum(wave(l) for l in np.linspace(410, 690, 48)), 1.5); L = o.mean(2); k = L[(D > .11*N) & (D < .13*N)].mean()      # the sun is a disc, not a point: no rings around it
+    return o/np.maximum(k, L/60)[..., None]*(1-st(D/N, .30, .5))[..., None]
 
 def shrink(im, depth, side=375):
     """Small copy for the preview."""
@@ -141,7 +168,7 @@ class Scene:
             if s == 'Cross': o = np.maximum(line(X, Y, .22*R), line(Y, X, .22*R))[..., None]
             hue = (X/W*1.3 % 1)[..., None]*6      # Rainbow: the color changes along the line
             r = add(r, o*streak*(.3+.7*see)*(np.clip(np.abs((hue+np.float32([2, 4, 0])) % 6-3)-1, .12, 1) if s == 'Rainbow' else bvr(.45*c[0]+.2, .45*c[1]+.35, .45*c[2]+.6) if s == 'Cinema' else .25+.75*C))
-        if flare: r = add(r, self.flare(x, y, d/size, angle, C, see, styles['flare'], size)*flare*(.35+.65*see), .98)
+        if flare: r = 1-(1-r**2.2)*np.exp(-self.flare(r, x, y, d/size, angle, bvr(*c**2.1), see, styles['flare'], size)*flare); r = np.clip(r, 0, 1)**(1/2.2)      # added as real light: the center burns to white, the color stays around it
         return r
 
     def edge_light(self, p, C, style):
@@ -181,22 +208,39 @@ class Scene:
             else: (front if near < .4 else back)[s] += o
         return tint if style == 'Bokeh' else (front+back*(1-self.a))[..., None]*(.75+.25*C if style == 'Snow' else .35+.65*C)
 
-    def flare(self, x, y, d, angle, C, see, style, size):
-        """Core, star, reflections through the center of the picture, rainbow ring."""
-        H, W = d.shape; R = min(H, W); calm = 1-.7*self.v; to = np.arctan2((.5-y)*H, (.5-x)*W)      # calm: softer over a face
-        rays = {'Classic': ((3, .35, 260, .63), (4, 1.1, 420, .35), (5, .2, 700, .25)), 'Star': ((2, 0, 1500, 1.1), (2, np.pi/4, 1100, .55)), 'Halo': (), 'Vintage': ((3, .1, 160, .5),)}[style]
-        star = sum((np.abs(np.cos(angle*n+f))**s*k for n, f, s, k in rays), np.zeros_like(d))*np.exp(-d/(.34 if style == 'Star' else .16)); veil = {'Classic': .13, 'Star': .10, 'Halo': .22, 'Vintage': .26}[style]
-        o = ((1.3*np.exp(-(d/.022)**2))[..., None]*(.5+.5*C)+(.55*np.exp(-d/.075)+star)[..., None]*C)*see+(veil*np.exp(-d/.32))[..., None]*C
-        spots = {'Classic': ((.45, .030, .30, (1, .75, .5)), (.72, .016, .42, (.6, .9, 1)), (1.12, .055, .19, (.7, 1, .75)), (1.38, .024, .38, (1, .6, .8)), (1.65, .090, .14, (.65, .75, 1)), (2., .038, .27, (1, .85, .6)), (2.25, .13, .10, (.8, .65, 1))),
-                 'Vintage': ((.35, .040, .30, (1, .55, .25)), (.62, .075, .18, (1, .7, .3)), (.90, .028, .42, (.4, .9, .85)), (1.25, .110, .15, (1, .5, .25)), (1.55, .050, .30, (.35, .8, .9)), (1.95, .160, .12, (1, .65, .3)))}.get(style, ())
-        for t, z, k, q in spots:
-            px, py, z = (x+(.5-x)*t)*W, (y+(.5-y)*t)*H, z*R*size; s = tuple(slice(max(0, int(m-1.2*z)), max(0, int(m+1.2*z)+1)) for m in (py, px)); u, v = self.X[s]*W-px, self.Y[s]*H-py
-            g = (np.max([np.abs(u*np.cos(w)+v*np.sin(w)) for w in (.3, .3+np.pi/3, .3+2*np.pi/3)], axis=0) if style == 'Vintage' and u.size else np.hypot(u, v))/z      # Vintage: six-sided, like the blades of an old lens
-            o[s] += ((1-st(g, .92, 1.04))*(.55+.45*np.clip(g, 0, 1)**3)*k*calm[s])[..., None]*bvr(*q)*(.4+.6*C)
-        ring, wide, strength = {'Classic': (.615, .018, .08), 'Halo': (.36, .030, .20), 'Vintage': (.80, .030, .06)}.get(style, (1, 1, 0)); side = strength*calm*(1 if style == 'Halo' else st(np.cos(angle-to), -.2, 1))
-        if strength:
-            for k, m in enumerate((1.03, 1, .97) if style != 'Halo' else (.93, 1, 1.07)): o[..., k] += np.exp(-((d-m*ring)/wide)**2)*side      # rainbow
+    def flare(self, r, x, y, d, angle, C, see, style, size):
+        """Light spread by the lens, in linear values: core, halo, veil, starburst, and reflections through the center of the picture. Softer over a face."""
+        H, W = d.shape; R = min(H, W); q = FLARES[style]; calm = 1-.6*self.v; own = bvr(*q['own']); near = q['mix'][0]+q['mix'][1]*C+q['mix'][2]*own; veil = C+(own-C)*q['veil_own']
+        glow = lambda d, n: q[n][2]/(1+(d/q[n][0])**2)**q[n][1]; X, Y = (self.X-x)*W/R/size, (self.Y-y)*H/R/size; e = np.hypot(X/.62, Y) if style == 'Cinema' else d
+        o = (glow(e, 'core')*see)[..., None]*(near+.5)+(glow(e, 'halo')*(.3+.7*see)*calm)[..., None]*near+(glow(d, 'veil')*calm)[..., None]*veil
+        if q['star']: a, side, k = q['star']; a = starburst(*a); N = len(a); z = side*R*size/N; o += cv2.warpAffine(a, np.float32([[z, 0, x*W-z*N/2], [0, z, y*H-z*N/2]]), (W, H), flags=cv2.INTER_CUBIC)*(near*k*see)*calm[..., None]
+        for g in q['ghosts']: self.ghost(o, x, y, *g, *q['shape'], np.clip(1.6*calm-.6, .05, 1), size)
+        to = np.cos(angle-np.arctan2((.5-y)*H, (.5-x)*W))      # 1 towards the center of the picture
+        if style == 'Cinema':
+            u, v = np.abs(X)*R/W, np.abs(Y); n = np.interp(self.X[0]-x, np.linspace(-1.2, 1.2, 90), blur(np.random.default_rng(5).random((1, 90)).astype(np.float32), 1.2)[0]).astype(np.float32)
+            line = np.exp(-(v/(.003+.006*np.exp(-u/.09)))**2)*np.exp(-u/.38)*4.2*(.6+.8*n)+np.exp(-v/.016-u/.30)*.75+np.exp(-v/.06-u/.24)*.12
+            for h, k, l in ((.017, .20, .16), (-.024, .12, .11), (.052, .06, .22)): line += np.exp(-((Y-h)/.0016)**2-u/l)*k      # weaker lines beside the main one
+            o += (line*(.25+.75*see))[..., None]*own
+        elif style == 'Vintage':
+            for k, m in enumerate((.94, 1, 1.06)): o[..., k] += np.exp(-((d-.78*m)/.035)**2)*st(to, .1, 1)*calm*.014
+        elif style == 'Prism':      # ring made of short rays, violet inside, red outside
+            n = blur(np.tile(np.random.default_rng(6).random(400).astype(np.float32), (1, 3)), .8)[0, 400:801]; n = np.interp(angle, np.linspace(0, 2*np.pi, 401), n).astype(np.float32); n = (.25+1.5*st(n, .35, .75))*(.25+.75*st(to, -.3, .9))*calm*.06
+            a = np.linspace(.28, .46, 200); c = sum(np.exp(-((a-.33-.085*k)/.010)**2)[:, None]*wave(430+230*k) for k in np.linspace(0, 1, 24)); i = np.clip((d-.28)/.18*199, 0, 199).astype(np.int32)
+            o += (c.astype(np.float32)*st(a, .28, .30)[:, None]*(1-st(a, .44, .46))[:, None]).astype(np.float32)[i]*n[..., None]
+        elif style == 'Mist': l = cv2.resize(np.clip(r**2.2-.18, 0, None).astype(np.float32), None, fx=.25, fy=.25, interpolation=cv2.INTER_AREA); o += cv2.resize(blur(l, .003*R*size)*.5+blur(l, .0125*R*size)*.7, (W, H))      # the bright parts of the photo glow too
         return o
+
+    def ghost(self, o, x, y, t, z, k, color, blades, turn, soft, rim, rainbow, cut, wide, calm, size):
+        """Reflection of the lens opening. Each color has its own size: the border is a fine rainbow."""
+        H, W = o.shape[:2]; R = min(H, W); vx, vy = (.5-x)*W, (.5-y)*H; L = np.hypot(vx, vy)+1e-6; z = z*R*size; k = k*calm; w = 1.3*z+4+rainbow*L*t
+        s = tuple(slice(*(int(np.clip(c+i*w, 0, n)) for i in (-1, 1))) for c, n in ((y*H+vy*t, H), (x*W+vx*t, W)))
+        if not o[s].size: return
+        for i, g in enumerate((1, 0, -1)):
+            q = t*(1+.6*rainbow*g); u, v = (self.X[s]*W-x*W-vx*q)/(z*(1+rainbow*g)*wide), (self.Y[s]*H-y*H-vy*q)/(z*(1+rainbow*g)); d = np.hypot(u, v)
+            if blades: d = .45*d+.55/np.cos(np.pi/blades)**.5*np.max([u*np.cos(w)+v*np.sin(w) for w in turn+2*np.pi*np.arange(blades)/blades], axis=0)      # rounded blades
+            m = 1-st(d, 1-soft, 1+soft)
+            if cut: m *= 1-st(np.hypot(u-vx/L*cut, v-vy/L*cut), 1-2*soft, 1+2*soft)
+            o[s+(i,)] += m*(1-rim+1.6*rim*np.clip(d, 0, 1)**5)*k[s]*color[2-i]
 
     def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, styles={}, size=1, source=None):
         """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
@@ -208,19 +252,21 @@ class Scene:
         if blur_amount:
             w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
             q = (w*self.far)[..., None]; f = f*(1-q)+g*q
-        vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1-.45*self.shadow(s, 170, 14)
-        nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
-        lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
-        g = p['face_keep']*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*g
         cx, cy = p['center']; near = np.exp(-((self.X-cx)/.62)**2-((self.Y-cy)/.50)**2)
-        background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]; background = background*backdrop
-        r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
-        r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
-        for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
-            hv = np.clip(n@unit(*(d+np.array([0, 0, 1]))), 0, 1)
-            r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
-        rim = self.outline*a*nk*vk*(1-.5*v)
-        r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
+        if p.get('relight', True):
+            vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1-.45*self.shadow(s, 170, 14)
+            nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
+            lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
+            g = p['face_keep']*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*g
+            background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]; background = background*backdrop
+            r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
+            r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
+            for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
+                hv = np.clip(n@unit(*(d+np.array([0, 0, 1]))), 0, 1)
+                r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
+            rim = self.outline*a*nk*vk*(1-.5*v)
+            r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
+        else: r = f*(a+backdrop*(1-a))[..., None]
         qb, cb = p['haze']; b = haze*(qb*(.35+.65*near)*(1-.72*a)+.6*self.far*(1-a))
         r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))
         if edge or rays or dust or streak or flare: r = self.lens(np.clip(r, 0, 1), p, edge, rays, dust, streak, flare, {n: styles.get(n, l[0]) for n, l in STYLES.items()}, size, source)
