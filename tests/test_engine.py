@@ -44,6 +44,7 @@ assert m.Scene(np.maximum(lamp, 120), ball).lamps.max() == 0, 'nothing is a lamp
 s = m.Scene(np.full_like(im, 90), dome); p = m.move_light(m.M['night'], .02, .5); q = m.second_light(p, .98, .5); o = dict(strength2=.3, front2=3, softness2=3, darkness2=1.6, cast2=1); assert (s.render(p, **o) == s.render(p)).all(), 'without a second light its settings do nothing'
 for n, v in o.items(): assert np.abs(s.render(q, **{n: v}).astype(int)-s.render(q)).max() > 3, n
 s = m.Scene(np.full_like(im, 90), dome); assert np.abs(s.render(p, cast=.01).astype(int)-s.render(p)).max() <= 3, 'no jump when the slider leaves zero'
+r = s.render(p, cast=1).astype(int); assert all(np.abs(s.render(p, cast=1, **{n: v}).astype(int)-r).max() > 15 for n, v in dict(cast_x=.1, cast_y=.1, cast_size=2, cast_turn=.4, cast_blur=3).items()); assert (s.render(p, cast_x=.5, cast_size=2) == s.render(p)).all()
 small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s.scale == 1 == m.Scene(im, two).scale
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground
