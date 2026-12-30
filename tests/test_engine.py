@@ -32,6 +32,7 @@ two = (np.where((X-130)**2+(Y-150)**2 < 60**2, 22000, 3000)+np.where((X-400)**2+
 faces = [(400/533, .5, .12, .2), (130/533, .5, .08, .15)]; t = m.guess_threshold(two, faces); s = m.Scene(im, two, t, faces)
 assert m.guess_threshold(two) > .33 > t+.05, 'the far person must not be background'; assert min(s.a[150, 130], s.v[150, 130], s.v[150, 400]) > .9 and s.a[20, 270] < .1
 wall = (np.where((X-260)**2+(Y-150)**2 < 60**2, .9, .4)*65535).astype(np.uint16); q = m.Scene(im, wall, .2, [(.49, .5, .05, .1)]); assert q.ao[150, 325:340].max() < .05, 'no dark halo on a wall behind someone'
+dome = (np.sqrt(np.clip(110**2-(X-260)**2-(Y-170)**2, 0, None))/110*30000+(ball > 9000)*20000+5000).astype(np.uint16); s = m.Scene(np.full_like(im, 90), dome); p = m.tint(m.move_light(m.M['night'], .02, .5), (255, 0, 0), (0, 0, 255)); g = s.render(m.second_light(p, .98, .5)).astype(int)-s.render(p); assert g[170, 330, 0] > 15 > g[170, 190, 0]+5 and g[60, 500, 0] > 15, 'the second light comes from its own side, on the character and on the background'
 small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s.scale == 1 == m.Scene(im, two).scale
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground

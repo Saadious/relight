@@ -14,6 +14,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 
 - **Six moments:** Dawn, Midday, Golden hour, Sunset, Blue hour, Night.
 - **Movable light:** drag it anywhere on the photo.
+- **Second light:** switch it on and place it where you want, for example pink on the left and blue on the right.
 - **Light:** main color, fill color, strength, side or front, shadow softness and darkness.
 - **Background:** brightness, blur, haze.
 - **Image:** exposure, cool or warm, saturation.

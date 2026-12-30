@@ -106,6 +106,10 @@ def move_light(p, x, y):
     """Moment whose light is placed at (x, y), as fractions of the image."""
     (_, c, f) = p['key']; return {**p, 'key': ((2*x-1, 2*y-1, .62), c, f), 'center': (x, y)}
 
+def second_light(p, x, y):
+    """Moment whose fill is a real light placed at (x, y): as strong as the main one, with its own shadows, rim and glow on the background."""
+    _, c, _ = p['sky']; return {**p, 'sky': ((2*x-1, 2*y-1, .62), tuple(np.multiply(c, 1.2/max(c))), 1.1*p['key'][2]), 'second': (x, y)}
+
 def tint(p, key=None, sky=None):
     """Moment whose light (key) or fill (sky) takes another RGB color; only the hue counts, the background and the face follow."""
     p = dict(p)
@@ -252,13 +256,15 @@ class Scene:
         if blur_amount:
             w = 1-a; g = blur(f*w[..., None], 14*blur_amount*e)/np.maximum(blur(w, 14*blur_amount*e), 1e-3)[..., None]      # the character must not bleed into the background
             q = (w*self.far)[..., None]; f = f*(1-q)+g*q
-        cx, cy = p['center']; near = np.exp(-((self.X-cx)/.62)**2-((self.Y-cy)/.50)**2)
+        cx, cy = p['center']; glow_at = lambda x, y: np.exp(-((self.X-x)/.62)**2-((self.Y-y)/.50)**2); near = glow_at(cx, cy); second = p.get('second')
         if p.get('relight', True):
-            vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1-.45*self.shadow(s, 170, 14)
+            vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1-min(1, p['opacity']*darkness)*self.shadow(s, p['reach'], p['soft']*softness)*(1-.45*v) if second else 1-.45*self.shadow(s, 170, 14)
             nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
             lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
-            g = p['face_keep']*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*g
-            background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]; background = background*backdrop
+            g = p['face_keep']*(.65 if second else 1)*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*g      # two lights: the face must show both
+            background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]
+            if second: w = (.8*min(1, fill_light)*glow_at(*second))[..., None]; background = background*(1-w)+bvr(*cs)*max(p['background'][1])/max(cs)*max(1, fill_light)*w
+            background = background*backdrop
             r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
             r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
             for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):
@@ -266,6 +272,7 @@ class Scene:
                 r = screen(np.clip(r, 0, 1), np.clip((hv**q*self.shine*m*a*w)[..., None]*bvr(*c), 0, .95))
             rim = self.outline*a*nk*vk*(1-.5*v)
             r = screen(r, np.clip(rim[..., None]*bvr(*ck)*.85*fk, 0, .95))
+            if second: r = screen(r, np.clip((self.outline*a*ns*vs*(1-.5*v))[..., None]*bvr(*cs)*1.1*fs, 0, .95))
         else: r = f*(a+backdrop*(1-a))[..., None]
         qb, cb = p['haze']; b = haze*(qb*(.35+.65*near)*(1-.72*a)+.6*self.far*(1-a))
         r = screen(r, np.clip(b, 0, 1)[..., None]*bvr(*cb))
