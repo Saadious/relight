@@ -22,8 +22,8 @@ M = {
                      background=((.09, .13, .25), (.70, .42, .24)), center=(1.10, .34), face_light=(.92, .74, .64), face_keep=.42, haze=(.05, (.60, .40, .26)), contrast=.30, vignette=.44)}
 M['original'] = {**M['golden_hour'], 'relight': False}      # the photo keeps its own light; the color and the place are only for the lens effects
 
-# styles of the lens effects, the first one is the default
-STYLES = {'flare': ('Sun', 'Cinema', 'Vintage', 'Mist', 'Prism'), 'streak': ('Cinema', 'Color', 'Cross', 'Rainbow'), 'rays': ('Soft', 'Beams', 'Fine'), 'dust': ('Dust', 'Bokeh', 'Snow', 'Rain', 'Embers'), 'edge': ('Thin', 'Wide', 'Two colors', 'Outline')}
+# styles of the cast shadows and of the lens effects, the first one is the default
+STYLES = {'cast': ('Blinds', 'Window', 'Leaves', 'Grid'), 'flare': ('Sun', 'Cinema', 'Vintage', 'Mist', 'Prism'), 'streak': ('Cinema', 'Color', 'Cross', 'Rainbow'), 'rays': ('Soft', 'Beams', 'Fine'), 'dust': ('Dust', 'Bokeh', 'Snow', 'Rain', 'Embers'), 'edge': ('Thin', 'Wide', 'Two colors', 'Outline')}
 
 # starburst: (blades, turn, uneven, scratches, seed), size, strength; core, halo, veil: (radius, falloff, strength); mix: share of white, of the light's color and of 'own'; veil_own: share of 'own' in the veil
 # ghosts: (place along the axis, radius, strength, RGB); shape: blades, turn, blur of the border, brightness of the border, rainbow, how much the barrel cuts, width
@@ -50,6 +50,20 @@ def starburst(blades, turn, uneven, scratches, seed, N=1024, radius=135):
     for l in np.linspace(410, 690, 48): z = l/560; q = cv2.warpAffine(F, np.float32([[z, 0, N/2*(1-z)], [0, z, N/2*(1-z)]]), (N, N)); o = [cv2.scaleAdd(q, float(k)/z/z, c) for k, c in zip(wave(l), o)]
     o = blur(np.dstack(o)/sum(wave(l) for l in np.linspace(410, 690, 48)), 1.5); L = o.mean(2); k = L[(D > .11*N) & (D < .13*N)].mean()      # the sun is a disc, not a point: no rings around it
     return o/np.maximum(k, L/60)[..., None]*(1-st(D/N, .30, .5))[..., None]
+
+@functools.lru_cache(None)
+def stencil(style, N=768):
+    """What stands between the light and the scene, 0 = open, 1 = closed. The square is twice as wide as the short side of the photo, and repeats, except the window."""
+    m = np.zeros((N, N), np.float32); Y, X = np.mgrid[:N, :N]/N
+    if style == 'Blinds': m[:] = (Y*22 % 1) < .5; m[np.abs((X*3 % 1)-.5) < .006] = 1
+    elif style == 'Grid': m[:] = ((X*11 % 1) < .22) | ((Y*11 % 1) < .22)
+    elif style == 'Window': u, v = np.abs(X-.5)/.34, np.abs(Y-.5)/.42; m[:] = 1-((u < 1) & (v < 1) & (np.abs(u-.34) > .045) & (np.abs(v-.36) > .04))
+    else:
+        g = np.random.default_rng(12)
+        for _ in range(230):      # leaves, more or less far from the light: sharp and blurred ones
+            x, y = g.random(2)*N; w = g.random()*360; z = N*g.uniform(.022, .055); k = [(int(x+i*N), int(y+j*N)) for i in (-1, 0, 1) for j in (-1, 0, 1)]
+            for c in k: cv2.ellipse(m, c, (int(z), int(z*.36)), w, 0, 360, 1, -1, cv2.LINE_AA)
+    return m
 
 def shrink(im, depth, side=375):
     """Small copy for the preview."""
@@ -132,7 +146,7 @@ class Scene:
         gau = lambda x, y, a, b, p: np.exp(-(((self.X-x)/a)**2+((self.Y-y)/b)**2)**p)
         near = st(pr, threshold-.05, threshold+.05); ground = find_ground(pr, threshold); edge = max(.8*e, .8)      # below .8 px the outline looks like stairs
         self.a = a = blur(near if ground is None else near*above_ground(np.where(near > 0, pr-ground, 0), e), edge); self.outline = np.clip(blur(near, edge)-blur(near, 9*e), 0, 1)      # without the ground: no glow where the feet meet it
-        self.far = st(threshold-pr, 0, .15)
+        self.far = st(threshold-pr, 0, .15); t = np.bincount((depth >> 6).ravel(), minlength=1024)/depth.size; i = int(t[:200].argmax()); self.sky = i/1024 if t[max(0, i-1):i+2].sum() > .09 else None      # depth of the sky: the model gives all of it the same value
         v = np.zeros_like(pr)
         for q in faces: inside = gau(*q, 1) > .5; pv = float(np.median(pr[inside])) if inside.any() else .6; v = np.maximum(v, gau(*q, 3)*st(pr, pv-.17, pv-.10))
         self.v = v
@@ -158,6 +172,15 @@ class Scene:
             v = cv2.warpAffine(top, np.float32([[1, 0, -ux*t*q], [0, 1, -uy*t*q]]), (g.shape[1], g.shape[0]), borderMode=cv2.BORDER_REPLICATE)
             o = np.maximum(o, np.clip((v-g-t*mz-soft*.15)/(soft*(.4+t/reach)), 0, 1)*(1-.55*t/reach))
         return cv2.resize(blur(o, 2.2*self.e), (W, H), interpolation=cv2.INTER_LINEAR)
+
+    def cast(self, l, style, soft):
+        """Shadow of the stencil, 0 to 1. Every point is followed back towards the light, so the shadow slides over the relief and breaks at the outlines."""
+        H, W = self.h.shape; R = min(H, W); N = 768; x, y = np.mean(self.faces, 0)[:2]; wide = np.ptp([f[0] for f in self.faces])*W/R; q = N/(2*R*(max(self.scale, .6, .9*wide) if style == 'Window' else max(self.scale, .75 if style == 'Leaves' else .45))); k = max(float(np.hypot(l[0], l[1]))/max(l[2], .2), 1e-3); t = np.clip(k, .45, .9)/k/max(l[2], .2); vx, vy = l[0]*t, l[1]*t
+        if abs(vy) < .35: vy = -.35      # level light: the blinds must bend all the same
+        m = stencil(style); s = (.0028+.0022*soft)*N*(2 if style == 'Leaves' else 1); m = cv2.GaussianBlur(np.pad(m, 32, 'wrap'), (0, 0), s)[32:-32, 32:-32]
+        g = blur(self.h, 5*self.e); i, j = (int(np.clip(v*n, 0, n-1)) for v, n in ((y, H), (x, W))); g = g-g[i, j]      # the window falls on the face
+        u, v = (self.X-x)*W+g*vx*.55, (self.Y-y)*H+g*vy*.55; a = -.16      # leaning a little: straight lines would follow the borders of the photo
+        return blur(cv2.remap(m, *(np.float32(c*q+N/2) for c in (u*np.cos(a)-v*np.sin(a), u*np.sin(a)+v*np.cos(a))), cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT if style == 'Window' else cv2.BORDER_WRAP, borderValue=1), .8*self.e)*(1 if self.sky is None else st(self.h/(1500*self.e), self.sky+.004, self.sky+.03))      # nothing on the sky
 
     def lens(self, r, p, edge, rays, dust, streak, flare, styles, size, source):
         """What the light does in the air and in the lens. It takes the color of the light, and the character can hide it."""
@@ -246,11 +269,11 @@ class Scene:
             if cut: m *= 1-st(np.hypot(u-vx/L*cut, v-vy/L*cut), 1-2*soft, 1+2*soft)
             o[s+(i,)] += m*(1-rim+1.6*rim*np.clip(d, 0, 1)**5)*k[s]*color[2-i]
 
-    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, styles={}, size=1, source=None):
+    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, cast=0, styles={}, size=1, source=None):
         """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
         front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none.
         contrast, grain, vignette, glow (around bright areas) and fade (of the blacks): effects on top of the light, 0 = none, 1 = the moment's setting.
-        edge, rays, dust, streak, flare: see lens; 0 = none; styles: one name of STYLES for some of them;
+        cast: shadows of something outside the photo, 0 to 1; edge, rays, dust, streak, flare: see lens; 0 = none; styles: one name of STYLES for some of them;
         size: of the flare, the streak and the particles; source: (x, y) where flare, streak and rays start, None = the light."""
         e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; fk = fk*strength; fs = fs*fill_light; k, s = unit(dk[0], dk[1], dk[2]*front), unit(*ds); f = self.f
         if blur_amount:
@@ -259,12 +282,14 @@ class Scene:
         cx, cy = p['center']; glow_at = lambda x, y: np.exp(-((self.X-x)/.62)**2-((self.Y-y)/.50)**2); near = glow_at(cx, cy); second = p.get('second')
         if p.get('relight', True):
             vk = 1-min(1, p['opacity']*darkness)*self.shadow(k, p['reach'], p['soft']*softness)*(1-.45*v); vs = 1-min(1, p['opacity']*darkness)*self.shadow(s, p['reach'], p['soft']*softness)*(1-.45*v) if second else 1-.45*self.shadow(s, 170, 14)
+            if cast: c = 1-cast*self.cast(k, styles.get('cast', STYLES['cast'][0]), softness); vk = vk*c; c = c[..., None]
             nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
             lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
-            g = p['face_keep']*(.65 if second else 1)*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*g      # two lights: the face must show both
+            g = p['face_keep']*(.65 if second else 1)*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*(g*(.25+.75*c) if cast else g)      # two lights: the face must show both
             background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]
             if second: w = (.8*min(1, fill_light)*glow_at(*second))[..., None]; background = background*(1-w)+bvr(*cs)*max(p['background'][1])/max(cs)*max(1, fill_light)*w
             background = background*backdrop
+            if cast: background = background*(.3+.7*c); lum = lum*(.72+.28*c)      # the main light also lights a part of the rest
             r = f*(lum*a[..., None]+background*(1-a[..., None]))*(1+.42*self.eye_mask)[..., None]
             r = np.where(r > .68, .68+.30*(1-np.exp(-(r-.68)/.30)), r)
             for d, c, w, q, m in ((k, ck, .75, 34, vk), (s, cs, .42, 30, vs)):

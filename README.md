@@ -16,6 +16,7 @@ It runs entirely on your PC. Photos are never uploaded, and the original file is
 - **Movable light:** drag it anywhere on the photo.
 - **Second light:** switch it on and place it where you want, for example pink on the left and blue on the right.
 - **Light:** main color, fill color, strength, side or front, shadow softness and darkness.
+- **Cast shadow:** blinds, a window, leaves or a grid between the light and the scene. The shadow follows the shape of the face, the clothes and the background, and moves with the light.
 - **Background:** brightness, blur, haze.
 - **Image:** exposure, cool or warm, saturation.
 - **Effects:** contrast, grain, vignette, glow, faded blacks. All off at first: Relight only changes the light unless you add them.
