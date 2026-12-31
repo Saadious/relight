@@ -1,6 +1,6 @@
 # Settings file, and updates from the GitHub releases
 import glob, hashlib, json, os, shutil, subprocess, zipfile
-VERSION = '1.2.1'
+VERSION = '1.2.2'
 API = 'https://api.github.com/repos/Saadious/relight/releases/latest'
 NAME, EXE = os.environ.get('RELIGHT_NAME', 'Relight'), os.environ.get('RELIGHT_EXE')      # given by the launcher; no EXE when started from the source code
 SETTINGS = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), NAME, 'settings.json')
