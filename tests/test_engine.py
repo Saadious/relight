@@ -11,7 +11,7 @@ for name, depth in dict(landscape=ball, flat=np.zeros_like(ball), full=np.full_l
         assert r.shape == im.shape and r.dtype == np.uint8 and np.isfinite(s.n).all() and r.std() > 1, name
 s = m.Scene(im, ball)
 for v in (0, 1):      # every setting at its minimum, then maximum, with pure colors and black
-    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('shade', 0, 1.5), ('cast', 0, 1), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3), ('grain', 0, 3), ('vignette', 0, 2), ('glow', 0, 3), ('fade', 0, 3), ('edge', 0, 2), ('rays', 0, 2), ('dust', 0, 2), ('streak', 0, 2), ('flare', 0, 2), ('size', .3, 3))}
+    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('shade', 0, 1.5), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3), ('grain', 0, 3), ('vignette', 0, 2), ('glow', 0, 3), ('fade', 0, 3), ('edge', 0, 2), ('rays', 0, 2), ('dust', 0, 2), ('streak', 0, 2), ('flare', 0, 2), ('size', .3, 3))}
     for p in m.M.values():
         for c in ((0, 0, 255), (0, 0, 0)):
             t = m.tint(p, c, c); assert np.isfinite(np.concatenate([t['key'][1], t['amb'], t['face_light'], *t['background']])).all()
@@ -23,7 +23,6 @@ dark = np.full_like(im, 30); s = m.Scene(dark, ball, .4, [(260/533, .5, .1, .2)]
 for n in ('flare', 'streak', 'rays', 'dust', 'edge'): g = gain(.1, .1, **{n: 1}); assert g.min() >= -1 and g.max() > 20, n+' must only add light'
 seen = []
 for n, l in m.STYLES.items():
-    if n in ('cast', 'cast2'): continue      # a shadow, not a light: tested below
     for q in l: g = gain(.1, .1, **{n: 1, 'styles': {n: q}}); assert g.min() >= -1 and g.max() > 15, (n, q); assert all(np.abs(g-o).max() > 5 for o in seen), (n, q, 'looks like another one'); seen.append(g)
 assert (look(.1, .1, dust=1, styles={}) == look(.1, .1, dust=1, styles={'dust': 'Dust'})).all()
 g = gain(.1, .1, flare=1, source=(.9, .1)); assert g[25:35, 475:485].mean() > 100 > 5*g[25:35, 48:58].mean(), 'the flare must follow its own point'
@@ -35,18 +34,10 @@ assert m.guess_threshold(two) > .33 > t+.05, 'the far person must not be backgro
 wall = (np.where((X-260)**2+(Y-150)**2 < 60**2, .9, .4)*65535).astype(np.uint16); q = m.Scene(im, wall, .2, [(.49, .5, .05, .1)]); assert q.ao[150, 325:340].max() < .05, 'no dark halo on a wall behind someone'
 dome = (np.sqrt(np.clip(110**2-(X-260)**2-(Y-170)**2, 0, None))/110*30000+(ball > 9000)*20000+5000).astype(np.uint16); s = m.Scene(np.full_like(im, 90), dome); p = m.tint(m.move_light(m.M['night'], .02, .5), (255, 0, 0), (0, 0, 255)); g = s.render(m.second_light(p, .98, .5)).astype(int)-s.render(p); assert g[170, 330, 0] > 15 > g[170, 190, 0]+5 and g[60, 500, 0] > 15, 'the second light comes from its own side, on the character and on the background'
 g = s.render(m.second_light(p, .75, .5, True)).astype(int)-s.render(p); assert g[165:175, 255:265, 0].max() < 8 and g[170, 362:370, 0].max() > 25 and g[150, 400, 0] > 40, 'from behind: the outline and the background, not the front'
-grey = np.full_like(im, 120); s = m.Scene(grey, dome, .3); p = m.move_light(m.M['golden_hour'], .9, .2); r = s.render(p).astype(int); assert s.sky is not None and (s.render(p, cast=0, styles={'cast': 'Fence'}) == r).all()
-l = [s.render(p, cast=1, styles={'cast': n}).astype(int) for n in m.STYLES['cast'][:-1]]; assert all((q <= 1.16*r+2).all() and (r-q)[100:240, 200:320].max() > 25 and np.abs(q-r)[20:280, 5:60].max() <= 1 for q in l), 'shadows on the character, nothing on the sky'
-assert all(np.abs(q-t).max() > 25 for i, q in enumerate(l) for t in l[:i]) and np.abs(s.render(m.move_light(p, .1, .2), cast=1).astype(int)-s.render(m.move_light(p, .1, .2))).max() > 25
-flat = m.Scene(grey, np.full_like(dome, 30000), .2); k = m.unit(.8, -.6, .62); s.sky = None; assert np.abs(flat.cast(k, 'Blinds', 1)-s.cast(k, 'Blinds', 1))[100:240, 200:320].max() > .5, 'the shadow must follow the relief'
 lamp = np.full_like(im, 25); lamp[40:52, 60:72] = 250; lamp[100:240, 200:320] = 225; s = m.Scene(lamp, np.maximum(ball, 9000+20*X).astype(np.uint16)); r = s.render(m.M['night']); assert r[46, 66].min() > 200 and s.lamps[170, 260] < .05, 'a lamp stays lit, a white shirt is not a lamp'
 assert m.Scene(np.maximum(lamp, 120), ball).lamps.max() == 0, 'nothing is a lamp in daylight'; lamp[40:52] = 25; lamp[10:60, 10:120] = 250; assert m.Scene(lamp, np.maximum(ball, 2000)).lamps[35, 60] < .05, 'the sky through a window is not a lamp'
-s = m.Scene(np.full_like(im, 90), dome); p = m.move_light(m.M['night'], .02, .5); q = m.second_light(p, .98, .5); o = dict(strength2=.3, front2=3, softness2=3, darkness2=1.6, cast2=1); assert (s.render(p, **o) == s.render(p)).all(), 'without a second light its settings do nothing'
+s = m.Scene(np.full_like(im, 90), dome); p = m.move_light(m.M['night'], .02, .5); q = m.second_light(p, .98, .5); o = dict(strength2=.3, front2=3, softness2=3, darkness2=1.6); assert (s.render(p, **o) == s.render(p)).all(), 'without a second light its settings do nothing'
 for n, v in o.items(): assert np.abs(s.render(q, **{n: v}).astype(int)-s.render(q)).max() > 3, n
-s = m.Scene(np.full_like(im, 90), dome); assert np.abs(s.render(p, cast=.01).astype(int)-s.render(p)).max() <= 3, 'no jump when the slider leaves zero'
-r = s.render(p, cast=1).astype(int); assert all(np.abs(s.render(p, cast=1, **{n: v}).astype(int)-r).max() > 15 for n, v in dict(cast_x=.1, cast_y=.1, cast_size=2, cast_turn=.4, cast_blur=3).items()); assert (s.render(p, cast_x=.5, cast_size=2) == s.render(p)).all()
-w = s.drawn(p, [(.42, .5), (.5, .42), (.56, .5), (.5, .66), (.42, .5)], x=.1, size=1.4, turn=.5); o = dict(cast=1, cast_x=.1, cast_size=1.4, cast_turn=.5, styles={'cast': 'Drawing'}); g = s.render(p, cast=0).astype(int)-s.render(p, drawing=(w,), **o); assert w[0] and g[160, 265].max() > 20 and g[160, 170].max() < 5, 'the drawn shadow falls where it was drawn, whatever the settings'
-assert (s.render(p, **o) == s.render(p)).all() and not m.smooth_line([(0, 0), (.5, 0)])[0] and len(m.smooth_line([(.1, .1)])[1]) == 2 and s.render(p, drawing=(m.smooth_line([(.1, .1)]),), **o).std() > 1
 small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s.scale == 1 == m.Scene(im, two).scale
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground

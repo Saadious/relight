@@ -33,7 +33,6 @@ def icon(d, name, x, y, k, c):
     elif name == 'plus': segment((9, 4), (9, 14)); segment((4, 9), (14, 9))
     elif name == 'minus': segment((4, 9), (14, 9))
     elif name == 'check': segment((3.5, 9.5), (7.5, 13.5), (14.5, 5))
-    elif name == 'next': segment((7, 4.5), (11.5, 9), (7, 13.5))
     elif name == 'close': segment((5, 5), (13, 13)); segment((5, 13), (13, 5))
     elif name == 'eraser': segment((6.5, 15.5), (2.5, 11.5), (10.5, 3.5), (15.5, 8.5), (8.5, 15.5)); segment((6.5, 7.5), (11.5, 12.5)); segment((6, 15.5), (16, 15.5))
 
@@ -59,11 +58,11 @@ class Base(tk.Canvas):
         if self.focus_get() == self: d.rounded_rectangle((0, 0, w*S-1, h*S-1), r, outline=FOCUS, width=round(2*self.z*S))
 
 class Button(Base):
-    """kind: flat, toggle, switch (label on the left, switch at the right edge), row (line of a menu), nav (opens a panel, note: text on the right), primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
+    """kind: flat, toggle, switch (label on the left, switch at the right edge), row (line of a menu), primary, block, link, icon, tool, section, thumb, add, color, dot; var and value: the choice whose state it shows."""
     def __init__(self, parent, label, action, kind='flat', var=None, value=True, icon=None):
         self.label_font = tkfont.Font(parent, family=BOLD if kind in ('primary', 'section') else FONT if kind in ('tool', 'color', 'link') else MEDIUM, size=9 if kind == 'tool' else 11 if kind == 'section' else 10); z = parent.winfo_fpixels('1i')/96; l = self.label_font.measure(label)/z
-        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 37), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), switch=(l+60, 36), row=(l+56, 32), nav=(l+110, 36), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
-        self.label, self.action, self.kind, self.var, self.value, self.icon, self.picture, self.swatch, self.note = label, action, kind, var, value, icon, None, PANEL, ''
+        w, h = dict(tool=(58, 58), icon=(36, 36), section=(60, 37), thumb=(123, 96), add=(123, 96), color=(l+38, 34), toggle=(l+66, 36), switch=(l+60, 36), row=(l+56, 32), dot=(28, 28), link=(l+8, 28)).get(kind, (l+28, 36)); super().__init__(parent, w, h)
+        self.label, self.action, self.kind, self.var, self.value, self.icon, self.picture, self.swatch = label, action, kind, var, value, icon, None, PANEL
         if var is not None: n = var.trace_add('write', lambda *a: self.draw()); self.bind('<Destroy>', lambda e: var.trace_remove('write', n))
         for e, v in (('<Enter>', True), ('<Leave>', False)): self.bind(e, lambda ev, v=v: (setattr(self, 'hover', v), self.draw()))
         self.bind('<ButtonRelease-1>', lambda e: 0 <= e.x < self.winfo_width() and 0 <= e.y < self.winfo_height() and self.trigger()); self.bind('<space>', lambda e: self.trigger()); self.bind('<Return>', lambda e: self.trigger())
@@ -97,7 +96,6 @@ class Button(Base):
             elif g in ('toggle', 'switch'):      # small switch, so that on and off cannot be mistaken
                 if hover and g == 'toggle': d.rounded_rectangle(full, r, fill=RAISED)
                 a, b = 12*k if g == 'toggle' else W-31*k, H/2-8*k; d.rounded_rectangle((a, b, a+28*k, b+16*k), 8*k, fill=TEXT if selected else GREY if hover else DIM); x = a+(12 if selected else 0)*k; d.ellipse((x+2.5*k, b+2.5*k, x+13.5*k, b+13.5*k), fill=PANEL)
-            elif g == 'nav': icon(d, 'next', W-17*k, H/2-8*k, .9*k, c)
             elif g == 'row':
                 if hover: d.rounded_rectangle(full, 6*k, fill=LINE)
                 if selected: icon(d, 'check', W-26*k, H/2-8*k, .9*k, c)
@@ -105,8 +103,7 @@ class Button(Base):
             if self.icon: icon(d, self.icon, W/2-9*k*1.15, H/2-9*k*1.15 if g == 'icon' else 8*k, 1.15*k, c)
             self.focus_ring(d, w, h, r)
         self.im = smooth(w, h, self['bg'], f); self.delete('all'); self.create_image(0, 0, image=self.im, anchor='nw')
-        x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'toggle': (48*z, h/2, 'w'), 'link': (0, h/2, 'w'), 'switch': (2*z, h/2, 'w'), 'row': (12*z, h/2, 'w'), 'nav': (0, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
-        if g == 'nav': self.create_text(w-20*z, h/2, text=self.note, font=self.label_font, fill=DIM if self.disabled else GREY, anchor='e')
+        x, y, a = {'tool': (w/2, h-14*z, 'center'), 'thumb': ((13 if selected else 8)*z, h-(17 if selected else 12)*z, 'w'), 'add': (w/2, h-28*z, 'center'), 'color': (37*z, h/2, 'w'), 'section': (0, h/2, 'w'), 'toggle': (48*z, h/2, 'w'), 'link': (0, h/2, 'w'), 'switch': (2*z, h/2, 'w'), 'row': (12*z, h/2, 'w')}.get(g, (w/2, h/2, 'center'))
         if g not in ('icon', 'dot'): self.create_text(x, y, text=text, font=self.label_font, fill=c, anchor=a)
 
 class Field(tk.Canvas):
