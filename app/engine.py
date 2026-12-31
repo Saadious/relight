@@ -212,14 +212,32 @@ class Scene:
         halo = np.clip(blur(core, 7*e)*2.2+blur(core, 24*e)*2.5, 0, 1)*st(top, .25, .8)
         return np.maximum(core, halo*(1-.3*a))
 
-    def shadow(self, l, reach, soft, steps=36):
+    def shadow(self, l, reach, soft, steps=36, q=.5):
         """Share of light blocked: step towards the light and check whether the relief rises above the ray."""
-        H, W = self.h.shape; q = .5; g = cv2.resize(self.h, (round(W*q), round(H*q)), interpolation=cv2.INTER_AREA); reach, soft = (q*self.e*self.scale for q in (reach, soft))
+        H, W = self.h.shape; g = cv2.resize(self.h, (round(W*q), round(H*q)), interpolation=cv2.INTER_AREA); reach, soft = (q*self.e*self.scale for q in (reach, soft))
         top = np.minimum(g, self.ceiling); lxy = max(float(np.hypot(l[0], l[1])), 1e-3); ux, uy, mz = l[0]/lxy, l[1]/lxy, l[2]/lxy; o = np.zeros_like(g)
         for t in np.linspace(.02, 1, steps)**1.4*reach:
             v = cv2.warpAffine(top, np.float32([[1, 0, -ux*t*q], [0, 1, -uy*t*q]]), (g.shape[1], g.shape[0]), borderMode=cv2.BORDER_REPLICATE)
             o = np.maximum(o, np.clip((v-g-t*mz-soft*.15)/(soft*(.4+t/reach)), 0, 1)*(1-.55*t/reach))
-        return cv2.resize(blur(o, 2.2*self.e), (W, H), interpolation=cv2.INTER_LINEAR)
+        return cv2.resize(blur(o, 4.4*q*self.e), (W, H), interpolation=cv2.INTER_LINEAR)
+
+    @functools.cached_property
+    def nooks(self):
+        """What the automatic shading needs and the light does not change: hollows, ground next to the feet, wide slopes in x and y, where shading is allowed."""
+        e, a = self.e, self.a; H, W = a.shape; pr = self.h/(1500*e); R = min(H, W); inside = 1-st(a-blur(a, 5*e), .02, .25)      # an outline must not turn into a black line
+        hollow = sum(self.shadow((np.cos(t), np.sin(t), .75), 110, 16, 14, min(.5, 300/R)) for t in np.arange(8)*np.pi/4)/8; hollow = st(hollow, .06, .50)*a*(.2+.8*inside)
+        feet = np.zeros_like(a); ground = find_ground(pr, self.threshold)
+        if ground is not None:
+            q = min(1, 260/R); d, s = (cv2.resize(v, (round(W*q), round(H*q)), interpolation=cv2.INTER_AREA) for v in (pr, a)); s = st(s, .6, .95); r = 26*e*q*max(self.scale, .45); o = np.zeros_like(d); steps = np.linspace(d.min(), d.max(), 18); w = max(float(steps[1]-steps[0]), 1e-4)
+            for z in steps: near = np.abs(d-z)/w; v = s*np.clip(1-near/1.5, 0, 1); o += np.clip(1-near, 0, 1)*np.clip(2.2*blur(v, r)+1.8*blur(v, 2.6*r), 0, 1)      # only from what is as far away as this piece of ground
+            feet = np.clip(cv2.resize(o, (W, H), interpolation=cv2.INTER_LINEAR), 0, 1)*(1-a)*(1-st(np.abs(pr-ground), .03, .07))
+        allowed = (1-.45*self.v)*(.35+.65*st(blur(self.f.mean(2), 3*e), .03, .20))*(1-np.clip(self.eye_mask, 0, 1))*(1-self.lamps)      # less on faces and where the photo is already dark
+        return hollow, feet, *(blur(self.n[..., i], 7*e*max(self.scale, .5)) for i in (0, 1)), a*(.1+.9*inside)*(1-.4*self.v), allowed
+
+    def shade(self, l, other=0):
+        """Automatic shading, 0 to 1: hollows, the ground next to the feet, and what turns away from the light l. other: light received from the second one."""
+        hollow, feet, nx, ny, body, allowed = self.nooks; away = st(-(nx*l[0]+ny*l[1])/max(float(np.hypot(l[0], l[1])), 1e-3), .05, .75)*body*(1-other)
+        return (1-(1-.56*hollow)*(1-.26*away)*(1-.62*feet))*allowed
 
     def drawn(self, p, points, x=0, y=0, size=1, turn=0, front=1, second=False):
         """Line drawn on the photo (fractions of it) -> line of the stencil, so that its shadow falls where it was drawn. The settings are those of cast."""
@@ -336,12 +354,13 @@ class Scene:
             if cut: m *= 1-st(np.hypot(u-vx/L*cut, v-vy/L*cut), 1-2*soft, 1+2*soft)
             o[s+(i,)] += m*(1-rim+1.6*rim*np.clip(d, 0, 1)**5)*k[s]*color[2-i]
 
-    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, cast=0, cast_x=0, cast_y=0, cast_size=1, cast_turn=0, cast_blur=1, strength2=1, front2=1, softness2=1, darkness2=1, cast2=0, cast_x2=0, cast_y2=0, cast_size2=1, cast_turn2=0, cast_blur2=1, drawing=(), drawing2=(), styles={}, size=1, source=None):
+    def render(self, p, strength=1, softness=1, blur_amount=0, haze=0, front=1, darkness=1, fill_light=1, backdrop=1, exposure=0, warmth=0, saturation=1, contrast=0, grain=0, vignette=0, glow=0, fade=0, edge=0, rays=0, dust=0, streak=0, flare=0, cast=0, cast_x=0, cast_y=0, cast_size=1, cast_turn=0, cast_blur=1, strength2=1, front2=1, softness2=1, darkness2=1, cast2=0, cast_x2=0, cast_y2=0, cast_size2=1, cast_turn2=0, cast_blur2=1, drawing=(), drawing2=(), shade=0, styles={}, size=1, source=None):
         """strength and softness: 1 = the moment's setting; blur_amount and haze: 0 to 1, added to the background.
         front: higher = light more from the front; darkness: of the shadows; fill_light: light inside the shadows; backdrop: background brightness; exposure and warmth: -1 to 1, 0 = none.
         contrast, grain, vignette, glow (around bright areas) and fade (of the blacks): effects on top of the light, 0 = none, 1 = the moment's setting.
         cast: shadows of something outside the photo, 0 to 1; cast_x, cast_y, cast_size, cast_turn: see cast; cast_blur: multiplies their softness; drawing: lines of the style Drawing, see stencil; edge, rays, dust, streak, flare: see lens; 0 = none; styles: one name of STYLES for some of them;
         strength2 to darkness2, cast2 to cast_blur2: the same for the second light, unused without it;
+        shade: automatic shading, see shade; 0 = none, 1 = normal;
         size: of the flare, the streak and the particles; source: (x, y) where flare, streak and rays start, None = the light."""
         e, a, n, v = self.e, self.a, self.n, self.v; (dk, ck, fk), (ds, cs, fs) = p['key'], p['sky']; second, behind = p.get('second'), p.get('behind'); shape, shape2 = (d if n == 'Drawing' else n for n, d in ((styles.get('cast', STYLES['cast'][0]), drawing), (styles.get('cast2', STYLES['cast2'][0]), drawing2))); cast, cast2 = cast if shape else 0, cast2 if shape2 else 0; fk = fk*strength; fs = fs*(strength2 if second else fill_light); k, s = unit(dk[0], dk[1], dk[2]*front), unit(ds[0], ds[1], ds[2]*(front2 if second else 1)); f = self.f
         if blur_amount:
@@ -353,6 +372,7 @@ class Scene:
             if cast: c = 1-cast*self.cast(k, shape, softness*cast_blur, cast_x, cast_y, cast_size, cast_turn); vk = vk*c; c = c[..., None]
             c2 = 1-cast2*self.cast(s, shape2, softness2*cast_blur2, cast_x2, cast_y2, cast_size2, cast_turn2) if cast2 and second and not behind else 1; vs = vs*c2
             nk, ns = np.clip(n@k, 0, 1), np.clip(n@s, 0, 1)
+            if shade: f = f*(1-np.clip(shade*self.shade(k, ns*min(1, strength2) if second and not behind else 0), 0, .85))[..., None]
             lum = (bvr(*p['amb'])*fill_light+(fk*nk*vk)[..., None]*bvr(*ck)+(fs*ns*vs)[..., None]*bvr(*cs))*(1-.55*self.ao)[..., None]
             g = p['face_keep']*(.65 if second else 1)*v[..., None]; lum = lum*(1-g)+bvr(*p['face_light'])*(g*(.25+.75*c) if cast else g)      # two lights: the face must show both
             background = bvr(*p['background'][0])*(1-near[..., None])+bvr(*p['background'][1])*near[..., None]

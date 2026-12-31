@@ -10,7 +10,7 @@ NAMES = {'dawn': 'Dawn', 'midday': 'Midday', 'golden_hour': 'Golden hour', 'suns
 LOOKS = {**NAMES, 'original': 'Original light'}      # the last one does not relight: only the image settings, the effects and the upscaler
 TOOLS = {'light': ('Light', 'Drag the light across the photo.'), 'face': ('Face', 'Drag a box around a face, corner to corner.'),
           'eyes': ('Eyes', 'Drag each red dot onto an eye.'), 'eraser': ('Eraser', 'Paint over the text to remove, then release.')}
-SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / front', 'front', .3, 3, 1), ('Shadow softness', 'softness', .3, 3, 1), ('Shadow darkness', 'darkness', 0, 1.6, 1), ('Fill strength', 'fill_light', 0, 2, 1)),
+SLIDERS = {'Light': (('Strength', 'strength', 0, 2, 1), ('Side / front', 'front', .3, 3, 1), ('Shadow softness', 'softness', .3, 3, 1), ('Shadow darkness', 'darkness', 0, 1.6, 1), ('Fill strength', 'fill_light', 0, 2, 1), ('Auto shading', 'shade', 0, 1.5, 0)),
             'Background': (('Brightness', 'backdrop', 0, 2, 1), ('Blur', 'blur_amount', 0, 1, 0), ('Haze', 'haze', 0, 1, 0)),
             'Image': (('Exposure', 'exposure', -1, 1, 0), ('Cool / warm', 'warmth', -1, 1, 0), ('Saturation', 'saturation', 0, 2, 1)),
             'Effects': (('Contrast', 'contrast', 0, 3, 0), ('Grain', 'grain', 0, 3, 0), ('Vignette', 'vignette', 0, 2, 0), ('Glow', 'glow', 0, 3, 0), ('Faded blacks', 'fade', 0, 3, 0)),
@@ -80,7 +80,7 @@ class App:
         self.shadow = None; self.lines = {'': (), '2': ()}; self.failing = False; self.version = 0; self.history = []; self.rendering = self.dirty = self.busy = False; self.image_box = (0, 0, 1, 1)
         self.z = z = root.winfo_fpixels('1i')/96; e = lambda v: round(v*z); q = lambda s, *f: dict(bg=s['bg'], fg=f[0] if f else TEXT, font=(FONT, 10), padx=0, bd=0)
         self.incoming = self.shown = self.mini = self.preset = None; self.step = 0; self.rings = {}; self.settings = update.load_settings(); self.presets = clean_presets(self.settings['presets'])
-        root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(738), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
+        root.iconbitmap(default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'relight.ico')); root.title(update.NAME); root.geometry(f'{min(e(1280), root.winfo_screenwidth()-40)}x{min(e(840), root.winfo_screenheight()-100)}'); root.minsize(min(e(1060), root.winfo_screenwidth()-40), min(e(746), root.winfo_screenheight()-100)); root.configure(bg=BACK); root.report_callback_exception = lambda t, e, tb: self.show_error(e)
         self.moment, self.look, self.tool, self.tab, self.show_original, self.show_presets = tk.StringVar(value='golden_hour'), tk.StringVar(value='golden_hour'), tk.StringVar(value='light'), tk.StringVar(value='Light'), tk.BooleanVar(), tk.BooleanVar(value=True)
         self.val = {n: tk.DoubleVar(value=v) for _, n, _, _, v in ALL}; self.styles = {n: tk.StringVar(value=l[0]) for n, l in engine.STYLES.items()}; self.cmd = []; self.tints = {}
         root.columnconfigure(2, weight=1); root.rowconfigure(1, weight=1)

@@ -11,7 +11,7 @@ for name, depth in dict(landscape=ball, flat=np.zeros_like(ball), full=np.full_l
         assert r.shape == im.shape and r.dtype == np.uint8 and np.isfinite(s.n).all() and r.std() > 1, name
 s = m.Scene(im, ball)
 for v in (0, 1):      # every setting at its minimum, then maximum, with pure colors and black
-    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('cast', 0, 1), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3), ('grain', 0, 3), ('vignette', 0, 2), ('glow', 0, 3), ('fade', 0, 3), ('edge', 0, 2), ('rays', 0, 2), ('dust', 0, 2), ('streak', 0, 2), ('flare', 0, 2), ('size', .3, 3))}
+    o = {n: (lo, hi)[v] for n, lo, hi in (('strength', 0, 2), ('front', .3, 3), ('softness', .3, 3), ('darkness', 0, 1.6), ('fill_light', 0, 2), ('shade', 0, 1.5), ('cast', 0, 1), ('backdrop', 0, 2), ('blur_amount', 0, 1), ('haze', 0, 1), ('exposure', -1, 1), ('warmth', -1, 1), ('saturation', 0, 2), ('contrast', 0, 3), ('grain', 0, 3), ('vignette', 0, 2), ('glow', 0, 3), ('fade', 0, 3), ('edge', 0, 2), ('rays', 0, 2), ('dust', 0, 2), ('streak', 0, 2), ('flare', 0, 2), ('size', .3, 3))}
     for p in m.M.values():
         for c in ((0, 0, 255), (0, 0, 0)):
             t = m.tint(p, c, c); assert np.isfinite(np.concatenate([t['key'][1], t['amb'], t['face_light'], *t['background']])).all()
@@ -51,6 +51,8 @@ small = m.Scene(im, two, t, [(.5, .5, .02, .05)]); assert small.scale < .3 and s
 for x, y in ((0, 0), (1, 1), (-.1, .5), (1.1, .5)): assert .05 <= m.guess_threshold(two, [(x, y, .1, .1)]) <= 1, 'face cut by the edge'
 floor = np.where(Y > 120, (Y-120)/180*.8, 0); legs = (abs(X-260) < 30) & (Y > 40) & (Y < 270); stand = (np.where(legs, np.maximum(floor, .62), floor)*65535).astype(np.uint16)      # someone standing on the ground
 s = m.Scene(im, stand, .4); assert s.a[230, 260] > .9 and s.a[150:, :200].max() < .1 and s.a[285, 260] < .1, 'the ground is not part of the character'
+g = m.Scene(np.full_like(im, 120), stand, .4); p = m.move_light(m.M['golden_hour'], .9, .2); r = g.render(p).astype(int); d = r-g.render(p, shade=1); assert d.min() >= -1 and d[258:262, 240:280].min() > 15 and d[20:100, 20:120].max() <= 1, 'automatic shading: darker next to the feet, nothing far away'
+s = m.Scene(np.full_like(im, 120), dome, .3); x = s.shade(m.unit(.8, 0, .62)); assert x[170, 180:200].mean() > .05+x[170, 320:340].mean() and (g.render(p, shade=0) == r).all() and np.abs(r-g.render(p, shade=.01)).max() <= 2, 'more on the side away from the light, no jump at zero'
 kerb = stand.copy(); kerb[285:] = 65535; bump = (X > 60) & (X < 120) & (Y > 200) & (Y < 230); kerb[bump] += 1600; s = m.Scene(im, kerb, .4)
 assert s.a[230, 260] > .9 and s.a[215, 90] < .1 and s.a[295, 90] < .1, 'neither a bump nor a kerb is a character'
 assert m.find_ground(cv2.imread(os.path.join(HERE, 'sample_depth.png'), -1)/np.float32(65535), .36) is None, 'a chest is not the ground'
