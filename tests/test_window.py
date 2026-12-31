@@ -5,7 +5,7 @@ from PIL import Image
 HERE = os.path.dirname(os.path.abspath(__file__)); sys.path.insert(0, os.path.join(HERE, '..', 'app')); import window
 up = window.update; up.SETTINGS = os.path.join(tempfile.mkdtemp(prefix='relight_'), 'settings.json'); checks = []; up.find_update = lambda: checks.append(1)      # neither the real settings nor the internet
 out = tempfile.mkdtemp(prefix='relight_'); real = 'depth' in sys.argv; src = os.path.join(HERE, 'sample.webp'); original = open(src, 'rb').read(); print('screenshots in', out)
-r = tk.Tk(); r.overrideredirect(True); a = window.App(r); r.attributes('-alpha', 0); r.geometry('1200x780+0+0'); r.lower(); errors = []; a.show_error = lambda e: errors.append(repr(e)); r.report_callback_exception = lambda t, e, tb: errors.append(repr(e))
+r = tk.Tk(); r.overrideredirect(True); a = window.App(r); r.attributes('-alpha', 0); r.update(); assert abs(2*r.winfo_x()+r.winfo_width()-r.winfo_screenwidth()) < 3 and 0 <= r.winfo_y() < r.winfo_screenheight()//4, 'the window must open in the center'; r.geometry('1200x780+0+0'); r.lower(); errors = []; a.show_error = lambda e: errors.append(repr(e)); r.report_callback_exception = lambda t, e, tb: errors.append(repr(e))
 def settle(s=50):
     t = time.time(); r.update()
     while a.busy or a.rendering or a.refining or a.dirty and a.im is not None:

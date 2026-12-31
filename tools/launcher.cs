@@ -74,7 +74,7 @@ static class Launcher {
             foreach (var n in new[] { "Regular", "SemiBold" }) using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(n)) {
                 var b = new byte[s.Length]; s.Read(b, 0, b.Length); IntPtr p = Marshal.AllocCoTaskMem(b.Length); Marshal.Copy(b, 0, p, b.Length); fonts.AddMemoryFont(p, b.Length);      // must stay in memory as long as the font is used
             }
-            using (var g = CreateGraphics()) z = g.DpiX / 96;
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) z = g.DpiX / 96;      // of the screen: CreateGraphics would create the window before it is told to be centered
             var bold = fonts.Families[0]; var plain = fonts.Families[0]; foreach (var q in fonts.Families) if (q.Name.EndsWith("SemiBold")) bold = q; else plain = q;
             big = new Font(bold, 18 * z, GraphicsUnit.Pixel); small = new Font(plain, 13.5f * z, GraphicsUnit.Pixel);
             Text = Name = Launcher.Name; ClientSize = new Size((int)(460 * z), (int)(250 * z)); FormBorderStyle = FormBorderStyle.None; StartPosition = FormStartPosition.CenterScreen; BackColor = Color.FromArgb(59, 59, 59); DoubleBuffered = true; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
