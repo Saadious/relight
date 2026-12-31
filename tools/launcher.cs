@@ -17,7 +17,9 @@ static class Launcher {
     const string Version = "@VERSION@", Name = "@NAME@";
     static Process started;
     static Process Launch(string here) {
-        var p = new ProcessStartInfo(Path.Combine(here, @"python\pythonw.exe"), "\"" + Path.Combine(here, @"app\window.py") + "\"") { UseShellExecute = false };
+        string current = Path.Combine(here, "current.txt"), app = File.Exists(current) ? File.ReadAllText(current).Trim() : "app";      // written by a light update, see app/update.py
+        if (!File.Exists(Path.Combine(here, app, "window.py"))) app = "app";
+        var p = new ProcessStartInfo(Path.Combine(here, @"python\pythonw.exe"), "\"" + Path.Combine(here, app, "window.py") + "\"") { UseShellExecute = false };
         p.EnvironmentVariables["RELIGHT_EXE"] = Application.ExecutablePath; p.EnvironmentVariables["RELIGHT_NAME"] = Name; return Process.Start(p);
     }
     [STAThread] static void Main() {
@@ -30,11 +32,16 @@ static class Launcher {
                 if (Directory.Exists(here)) started = Launch(here); else Unpack(root, here);
             } catch (Exception e) { MessageBox.Show(Name + " could not start.\n\n" + e.Message, Name, MessageBoxButtons.OK, MessageBoxIcon.Error); }
         }
-        if (started == null || !started.WaitForExit(10000) || started.ExitCode == 0) return;
+        if (!Failed()) return;
+        string light = Path.Combine(here, "current.txt");
+        if (File.Exists(light)) {      // a light update that does not start: back to the version of this exe
+            File.Delete(light); started = Launch(here); if (!Failed()) return;
+        }
         // stopped at once: start again and read the error, to be able to show it
         var q = new ProcessStartInfo(Path.Combine(here, @"python\python.exe"), started.StartInfo.Arguments) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
         using (var d = Process.Start(q)) { string s = d.StandardError.ReadToEnd(); if (s != "") MessageBox.Show("Relight stopped. Please send a screenshot of this message.\n\n" + (s.Length > 1500 ? s.Substring(s.Length - 1500) : s), Name, MessageBoxButtons.OK, MessageBoxIcon.Error); }
     }
+    static bool Failed() { return started != null && started.WaitForExit(10000) && started.ExitCode != 0; }
     static void Unpack(string root, string here) {
         Exception error = null; string tmp = here + ".tmp";
         using (var f = new Splash()) {

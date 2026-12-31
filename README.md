@@ -41,7 +41,7 @@ Good to know:
 
 - Double-click a slider to put it back to its start value.
 - The app is not signed, so Windows may show a warning. Only continue if you got the file from someone you trust.
-- Relight looks for a new version on GitHub when it starts, and installs it if you ask. You can turn this off in **Settings**. Nothing about you or your photos is sent.
+- Relight looks for a new version on GitHub when it starts, and installs it if you ask. Most updates are under 1 MB. You can turn this off in **Settings**. Nothing about you or your photos is sent.
 - Right-click a preset to rename or delete it.
 - To uninstall, delete `Relight.exe` and the folder `%LOCALAPPDATA%\Relight`. Your presets are in that folder too.
 

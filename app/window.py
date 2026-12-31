@@ -1,5 +1,6 @@
 # Relight window: python window.py
-import os, ctypes, threading, traceback, tkinter as tk, cv2, numpy as np
+import os, sys; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # the code of a light update before the first one
+import ctypes, threading, traceback, tkinter as tk, cv2, numpy as np
 from ctypes import wintypes as wt
 from concurrent.futures import Future, ThreadPoolExecutor
 from tkinter import filedialog
@@ -265,7 +266,7 @@ class App:
             u = t.result()
             if u is None: return self.show_update('' if quiet else 'You have the latest version.')
             if not update.EXE: return self.show_update(f"Version {u['version']} is available on GitHub.")      # started from the source code: nothing to replace
-            self.found = u; self.show_update(f"Version {u['version']} is available ({u['size']//10**6} MB)."); self.update_button.pack(side='right')
+            self.found = u; self.show_update(f"Version {u['version']} is available ({max(1, round(u['size']/10**6))} MB)."); self.update_button.pack(side='right')
         self.in_background(update.find_update, done)
     def install_update(self):
         u = self.found; self.progress = 0; self.show_update('Downloading...', True)

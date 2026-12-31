@@ -1,6 +1,7 @@
 # The three models: depth of a photo (bright = near), faces in it, and enlargement
 import os, traceback, cv2, numpy as np, onnxruntime as ort
-MODEL, FACES, UPSCALE = (os.path.join(os.path.dirname(os.path.abspath(__file__)), 'model', n) for n in ('model.onnx', 'faces.onnx', 'upscale.onnx'))
+# '..', 'app': a light update brings its own folder of code, next to this one, without the models
+MODEL, FACES, UPSCALE = (os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'model', n) for n in ('model.onnx', 'faces.onnx', 'upscale.onnx'))
 
 def session(gpu=False, model=None):
     o = ort.SessionOptions(); o.intra_op_num_threads = 6
